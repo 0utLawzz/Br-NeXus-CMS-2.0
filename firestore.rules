@@ -33,15 +33,17 @@ service cloud.firestore {
     }
 
     function isOptStr(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      let v = data.get(key, '');
+      return v is string && v.size() <= maxLen;
     }
 
     function isNonNegNum(val, maxVal) {
-      return (val is int || val is float) && val >= 0 && val <= maxVal;
+      return val is number && val >= 0 && val <= maxVal;
     }
 
     function isOptNum(data, key, maxVal) {
-      return !(key in data) || isNonNegNum(data[key], maxVal);
+      let v = data.get(key, 0);
+      return v is number && v >= 0 && v <= maxVal;
     }
 
     function isBootstrappedAdmin() {
@@ -154,10 +156,15 @@ service cloud.firestore {
         && isStr(data.updatedAt, 10, 60);
     }
 
-    // Direct reads require mandatory keys. get defaults only missing optional fields.
-    // matches requires a string and (?s) counts newlines toward the length limit.
     function isValidCase(data) {
-      return data.keys().hasOnly([
+      let keys = data.keys();
+      return keys.hasAll([
+          'caseRef', 'markName', 'stage', 'subStage', 'clientId',
+          's1Cleared', 's2Cleared', 's3Cleared', 's4Cleared', 'deliveryCleared',
+          'recFee', 'caseOpeningFee', 'deliveryConfirmed',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && keys.hasOnly([
           'caseRef', 'tmNumber', 'markName', 'markType', 'niceClass', 'city', 'jurisdiction',
           'clientId', 'clientName', 'clientCode', 'agentId', 'agentName',
           'stage', 'subStage', 'priority', 'filingDate', 'internalDeadline', 'statutoryDeadline',
@@ -173,63 +180,35 @@ service cloud.firestore {
           'stoppedReason', 'stoppedAt', 'stoppedBy',
           'notes', 'ownerId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
-        && data.caseRef.matches('(?s)^.{3,60}$')
+        && isStr(data.caseRef, 3, 60)
         && data.caseRef.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.get('tmNumber', '').matches('(?s)^.{0,80}$')
-        && data.markName.matches('(?s)^.{1,200}$')
-        && (!('markType' in data) || data.markType in ['Word', 'Device', 'Combined', 'Copyright'])
-        && data.get('niceClass', '').matches('(?s)^.{0,20}$')
-        && data.get('city', '').matches('(?s)^.{0,100}$')
-        && data.get('jurisdiction', '').matches('(?s)^.{0,100}$')
+        && isStr(data.markName, 1, 200)
+        && data.get('markType', 'Word') in ['Word', 'Device', 'Combined', 'Copyright']
         && isValidId(data.clientId)
-        && data.get('clientName', '').matches('(?s)^.{0,180}$')
-        && data.get('clientCode', '').matches('(?s)^.{0,40}$')
-        && data.get('agentId', '').matches('(?s)^.{0,128}$')
-        && data.get('agentName', '').matches('(?s)^.{0,180}$')
+        && isOptStr(data, 'agentId', 128)
         && data.stage in ['stage_1', 'stage_2', 'stage_3', 'stage_4', 'completed', 'stopped']
-        && data.subStage.matches('(?s)^.{2,60}$')
-        && (!('priority' in data) || data.priority in ['Normal', 'High', 'Urgent'])
-        && data.get('filingDate', '').matches('(?s)^.{0,40}$')
-        && data.get('internalDeadline', '').matches('(?s)^.{0,40}$')
-        && data.get('statutoryDeadline', '').matches('(?s)^.{0,40}$')
-        && data.get('journalNumber', '').matches('(?s)^.{0,60}$')
-        && data.get('journalDate', '').matches('(?s)^.{0,40}$')
-        && data.get('journalPage', '').matches('(?s)^.{0,40}$')
+        && isStr(data.subStage, 2, 60)
+        && data.get('priority', 'Normal') in ['Normal', 'High', 'Urgent']
         && isValidTags(data)
-        && isNonNegNum(data.get('s1Fee', 0), 100000000)
-        && isNonNegNum(data.get('s1Paid', 0), 100000000)
-        && data.s1Cleared is bool
-        && isNonNegNum(data.get('s2Fee', 0), 100000000)
-        && isNonNegNum(data.get('s2Paid', 0), 100000000)
-        && data.s2Cleared is bool
-        && isNonNegNum(data.get('s3Fee', 0), 100000000)
-        && isNonNegNum(data.get('s3Paid', 0), 100000000)
-        && data.s3Cleared is bool
-        && isNonNegNum(data.get('s4Fee', 0), 100000000)
-        && isNonNegNum(data.get('s4Paid', 0), 100000000)
-        && data.s4Cleared is bool
-        && isNonNegNum(data.get('deliveryFee', 0), 100000000)
-        && isNonNegNum(data.get('deliveryPaid', 0), 100000000)
-        && data.deliveryCleared is bool
+        && isOptNum(data, 's1Fee', 100000000) && isOptNum(data, 's1Paid', 100000000) && data.s1Cleared is bool
+        && isOptNum(data, 's2Fee', 100000000) && isOptNum(data, 's2Paid', 100000000) && data.s2Cleared is bool
+        && isOptNum(data, 's3Fee', 100000000) && isOptNum(data, 's3Paid', 100000000) && data.s3Cleared is bool
+        && isOptNum(data, 's4Fee', 100000000) && isOptNum(data, 's4Paid', 100000000) && data.s4Cleared is bool
+        && isOptNum(data, 'deliveryFee', 100000000) && isOptNum(data, 'deliveryPaid', 100000000) && data.deliveryCleared is bool
         // Mandatory policy: Do not charge REC or case opening
         && data.recFee == 0
         && data.caseOpeningFee == 0
         && data.deliveryConfirmed is bool
-        && data.get('deliveryConfirmedAt', '').matches('(?s)^.{0,60}$')
-        && data.get('courierName', '').matches('(?s)^.{0,120}$')
-        && data.get('deliveryTrackingNo', '').matches('(?s)^.{0,120}$')
-        && data.get('deliveredTo', '').matches('(?s)^.{0,160}$')
-        && data.get('certificateNumber', '').matches('(?s)^.{0,100}$')
-        && data.get('certificateDate', '').matches('(?s)^.{0,40}$')
+        && isOptStr(data, 'tmNumber', 80)
+        && isOptStr(data, 'niceClass', 20)
+        && isOptStr(data, 'city', 100)
         && isOptStr(data, 'stoppedReason', 1000)
-        && data.get('stoppedAt', '').matches('(?s)^.{0,60}$')
-        && data.get('stoppedBy', '').matches('(?s)^.{0,120}$')
         && isOptStr(data, 'notes', 2000)
+        && isOptStr(data, 'deliveryTrackingNo', 120)
+        && isOptStr(data, 'certificateNumber', 100)
         && isValidId(data.ownerId)
-        && data.get('createdBy', '').matches('(?s)^.{0,160}$')
-        && data.get('updatedBy', '').matches('(?s)^.{0,160}$')
-        && data.createdAt.matches('(?s)^.{10,60}$')
-        && data.updatedAt.matches('(?s)^.{10,60}$');
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
     }
 
     function passesCasePaymentGates(prev, next) {
@@ -493,29 +472,29 @@ service cloud.firestore {
     match /cases/{caseId} {
       allow get: if isStaff() && isValidId(caseId);
       allow list: if isStaff();
-      allow create: if isCaseEditor()
+      allow create: if isVerified()
         && isValidId(caseId)
-        && isValidCase(incoming())
-        && incoming().ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid
         && (
           isAdmin()
-          || (incoming().stage == 'stage_1' && (incoming().agentId == '' || incoming().s2Cleared == true))
-        );
+          || (isCaseEditor() && request.resource.data.stage == 'stage_1' && (request.resource.data.get('agentId', '') == '' || request.resource.data.s2Cleared == true))
+        )
+        && isValidCase(request.resource.data);
       allow update: if isVerified()
         && isValidId(caseId)
-        && isValidCase(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
+        && isValidCase(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
         && (
           // Controlled admin override for audited corrections
           isAdmin()
           || (
             // Terminal states are locked from non-admin modification
-            !(existing().stage in ['completed', 'stopped'])
-            && passesCasePaymentGates(existing(), incoming())
+            !(resource.data.stage in ['completed', 'stopped'])
+            && passesCasePaymentGates(resource.data, request.resource.data)
             && (
               // Finance role may update financial clearance flags synced with ledger
-              (isFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
+              (isFinance() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 's1Fee', 's1Paid', 's1Cleared',
                 's2Fee', 's2Paid', 's2Cleared',
                 's3Fee', 's3Paid', 's3Cleared',
@@ -524,7 +503,7 @@ service cloud.firestore {
                 'updatedBy', 'updatedAt'
               ]))
               // Case editors may update workflow & case details (never bypassing payment flags)
-              || (isCaseEditor() && incoming().diff(existing()).affectedKeys().hasOnly([
+              || (isCaseEditor() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'tmNumber', 'markName', 'markType', 'niceClass', 'city', 'jurisdiction',
                 'agentId', 'agentName', 'stage', 'subStage', 'priority',
                 'filingDate', 'internalDeadline', 'statutoryDeadline',
