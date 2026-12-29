@@ -154,14 +154,10 @@ service cloud.firestore {
         && isStr(data.updatedAt, 10, 60);
     }
 
+    // Direct reads require mandatory keys. get defaults only missing optional fields.
+    // matches requires a string and (?s) counts newlines toward the length limit.
     function isValidCase(data) {
-      return data.keys().hasAll([
-          'caseRef', 'markName', 'stage', 'subStage', 'clientId',
-          's1Cleared', 's2Cleared', 's3Cleared', 's4Cleared', 'deliveryCleared',
-          'recFee', 'caseOpeningFee', 'deliveryConfirmed',
-          'ownerId', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'caseRef', 'tmNumber', 'markName', 'markType', 'niceClass', 'city', 'jurisdiction',
           'clientId', 'clientName', 'clientCode', 'agentId', 'agentName',
           'stage', 'subStage', 'priority', 'filingDate', 'internalDeadline', 'statutoryDeadline',
@@ -177,63 +173,63 @@ service cloud.firestore {
           'stoppedReason', 'stoppedAt', 'stoppedBy',
           'notes', 'ownerId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ])
-        && isStr(data.caseRef, 3, 60)
+        && data.caseRef.matches('(?s)^.{3,60}$')
         && data.caseRef.matches('^[a-zA-Z0-9_\\-]+$')
-        && isOptStr(data, 'tmNumber', 80)
-        && isStr(data.markName, 1, 200)
+        && data.get('tmNumber', '').matches('(?s)^.{0,80}$')
+        && data.markName.matches('(?s)^.{1,200}$')
         && (!('markType' in data) || data.markType in ['Word', 'Device', 'Combined', 'Copyright'])
-        && isOptStr(data, 'niceClass', 20)
-        && isOptStr(data, 'city', 100)
-        && isOptStr(data, 'jurisdiction', 100)
+        && data.get('niceClass', '').matches('(?s)^.{0,20}$')
+        && data.get('city', '').matches('(?s)^.{0,100}$')
+        && data.get('jurisdiction', '').matches('(?s)^.{0,100}$')
         && isValidId(data.clientId)
-        && isOptStr(data, 'clientName', 180)
-        && isOptStr(data, 'clientCode', 40)
-        && isOptStr(data, 'agentId', 128)
-        && isOptStr(data, 'agentName', 180)
+        && data.get('clientName', '').matches('(?s)^.{0,180}$')
+        && data.get('clientCode', '').matches('(?s)^.{0,40}$')
+        && data.get('agentId', '').matches('(?s)^.{0,128}$')
+        && data.get('agentName', '').matches('(?s)^.{0,180}$')
         && data.stage in ['stage_1', 'stage_2', 'stage_3', 'stage_4', 'completed', 'stopped']
-        && isStr(data.subStage, 2, 60)
+        && data.subStage.matches('(?s)^.{2,60}$')
         && (!('priority' in data) || data.priority in ['Normal', 'High', 'Urgent'])
-        && isOptStr(data, 'filingDate', 40)
-        && isOptStr(data, 'internalDeadline', 40)
-        && isOptStr(data, 'statutoryDeadline', 40)
-        && isOptStr(data, 'journalNumber', 60)
-        && isOptStr(data, 'journalDate', 40)
-        && isOptStr(data, 'journalPage', 40)
+        && data.get('filingDate', '').matches('(?s)^.{0,40}$')
+        && data.get('internalDeadline', '').matches('(?s)^.{0,40}$')
+        && data.get('statutoryDeadline', '').matches('(?s)^.{0,40}$')
+        && data.get('journalNumber', '').matches('(?s)^.{0,60}$')
+        && data.get('journalDate', '').matches('(?s)^.{0,40}$')
+        && data.get('journalPage', '').matches('(?s)^.{0,40}$')
         && isValidTags(data)
-        && isOptNum(data, 's1Fee', 100000000)
-        && isOptNum(data, 's1Paid', 100000000)
+        && isNonNegNum(data.get('s1Fee', 0), 100000000)
+        && isNonNegNum(data.get('s1Paid', 0), 100000000)
         && data.s1Cleared is bool
-        && isOptNum(data, 's2Fee', 100000000)
-        && isOptNum(data, 's2Paid', 100000000)
+        && isNonNegNum(data.get('s2Fee', 0), 100000000)
+        && isNonNegNum(data.get('s2Paid', 0), 100000000)
         && data.s2Cleared is bool
-        && isOptNum(data, 's3Fee', 100000000)
-        && isOptNum(data, 's3Paid', 100000000)
+        && isNonNegNum(data.get('s3Fee', 0), 100000000)
+        && isNonNegNum(data.get('s3Paid', 0), 100000000)
         && data.s3Cleared is bool
-        && isOptNum(data, 's4Fee', 100000000)
-        && isOptNum(data, 's4Paid', 100000000)
+        && isNonNegNum(data.get('s4Fee', 0), 100000000)
+        && isNonNegNum(data.get('s4Paid', 0), 100000000)
         && data.s4Cleared is bool
-        && isOptNum(data, 'deliveryFee', 100000000)
-        && isOptNum(data, 'deliveryPaid', 100000000)
+        && isNonNegNum(data.get('deliveryFee', 0), 100000000)
+        && isNonNegNum(data.get('deliveryPaid', 0), 100000000)
         && data.deliveryCleared is bool
         // Mandatory policy: Do not charge REC or case opening
         && data.recFee == 0
         && data.caseOpeningFee == 0
         && data.deliveryConfirmed is bool
-        && isOptStr(data, 'deliveryConfirmedAt', 60)
-        && isOptStr(data, 'courierName', 120)
-        && isOptStr(data, 'deliveryTrackingNo', 120)
-        && isOptStr(data, 'deliveredTo', 160)
-        && isOptStr(data, 'certificateNumber', 100)
-        && isOptStr(data, 'certificateDate', 40)
+        && data.get('deliveryConfirmedAt', '').matches('(?s)^.{0,60}$')
+        && data.get('courierName', '').matches('(?s)^.{0,120}$')
+        && data.get('deliveryTrackingNo', '').matches('(?s)^.{0,120}$')
+        && data.get('deliveredTo', '').matches('(?s)^.{0,160}$')
+        && data.get('certificateNumber', '').matches('(?s)^.{0,100}$')
+        && data.get('certificateDate', '').matches('(?s)^.{0,40}$')
         && isOptStr(data, 'stoppedReason', 1000)
-        && isOptStr(data, 'stoppedAt', 60)
-        && isOptStr(data, 'stoppedBy', 120)
+        && data.get('stoppedAt', '').matches('(?s)^.{0,60}$')
+        && data.get('stoppedBy', '').matches('(?s)^.{0,120}$')
         && isOptStr(data, 'notes', 2000)
         && isValidId(data.ownerId)
-        && isOptStr(data, 'createdBy', 160)
-        && isOptStr(data, 'updatedBy', 160)
-        && isStr(data.createdAt, 10, 60)
-        && isStr(data.updatedAt, 10, 60);
+        && data.get('createdBy', '').matches('(?s)^.{0,160}$')
+        && data.get('updatedBy', '').matches('(?s)^.{0,160}$')
+        && data.createdAt.matches('(?s)^.{10,60}$')
+        && data.updatedAt.matches('(?s)^.{10,60}$');
     }
 
     function passesCasePaymentGates(prev, next) {
