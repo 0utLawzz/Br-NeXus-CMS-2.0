@@ -150,8 +150,19 @@ function AppShell() {
   }, [dark]);
 
   const notify = useCallback((msg: string, tone: 'ok' | 'err' = 'ok') => {
-    setToast({ msg, tone });
-    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 4200);
+    let displayMsg = msg;
+    if (tone === 'err' && msg.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(msg) as { error?: string; operationType?: string; path?: string | null };
+        if (parsed.error) {
+          displayMsg = `${parsed.error}${parsed.path ? ` (${parsed.operationType || 'op'} ${parsed.path})` : ''}`;
+        }
+      } catch {
+        // keep original message
+      }
+    }
+    setToast({ msg: displayMsg, tone });
+    window.setTimeout(() => setToast((cur) => (cur?.msg === displayMsg ? null : cur)), 5000);
   }, []);
 
   const refreshData = useCallback(async (userProf?: UserProfile | null) => {

@@ -47,7 +47,7 @@ service cloud.firestore {
     function isBootstrappedAdmin() {
       return isVerified()
         && request.auth.token.email is string
-        && request.auth.token.email == 'net2outlawzz@gmail.com';
+        && request.auth.token.email.lower() == 'net2outlawzz@gmail.com';
     }
 
     function hasAdminMarker() {
@@ -501,8 +501,10 @@ service cloud.firestore {
         && isValidId(caseId)
         && isValidCase(incoming())
         && incoming().ownerId == request.auth.uid
-        && incoming().stage == 'stage_1'
-        && (incoming().agentId == '' || incoming().s2Cleared == true);
+        && (
+          isAdmin()
+          || (incoming().stage == 'stage_1' && (incoming().agentId == '' || incoming().s2Cleared == true))
+        );
       allow update: if isVerified()
         && isValidId(caseId)
         && isValidCase(incoming())
@@ -611,8 +613,8 @@ service cloud.firestore {
     }
 
     match /savedViews/{viewId} {
-      allow get: if isVerified() && isValidId(viewId) && (existing().userId == request.auth.uid || existing().isShared == true || isAdmin());
-      allow list: if isVerified() && (resource.data.userId == request.auth.uid || resource.data.isShared == true || isAdmin());
+      allow get: if isAdmin() || (isVerified() && isValidId(viewId) && (existing().userId == request.auth.uid || existing().isShared == true));
+      allow list: if isAdmin() || (isVerified() && (resource.data.userId == request.auth.uid || resource.data.isShared == true));
       allow create: if isStaff()
         && isValidId(viewId)
         && isValidSavedView(incoming())
@@ -633,8 +635,8 @@ service cloud.firestore {
     }
 
     match /notifications/{notifId} {
-      allow get: if isVerified() && isValidId(notifId) && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isAdmin() || (isVerified() && isValidId(notifId) && existing().userId == request.auth.uid);
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
       allow create: if isStaff()
         && isValidId(notifId)
         && isValidNotification(incoming());
