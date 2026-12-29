@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-brandex-purple: #351354;
+  --color-brandex-orange: #FF6418;
+  --color-brandex-plum: #20132E;
+  --color-brandex-gold: #C5A568;
+}
+
+:root {
+  color-scheme: light;
+  --canvas: #F5F4F8;
+  --surface: #FFFFFF;
+  --surface-subtle: #EEEBF4;
+  --line: #E0DAE8;
+  --ink: #1B1126;
+  --ink-muted: #5C4F6B;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #140B1E;
+  --surface: #20132E;
+  --surface-subtle: #2B1B3D;
+  --line: #3A2750;
+  --ink: #F5F2F9;
+  --ink-muted: #B8ABC7;
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--canvas);
+  color: var(--ink);
+  min-height: 100%;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth reduced motion respect */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(53, 19, 84, 0.22);
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(197, 165, 104, 0.25);
+}
+
+/* Crisp A4 Case Datasheet Print Styles */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html, body {
+    background: #FFFFFF !important;
+    color: #111111 !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-sheet {
+    position: static !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+    color: #111111 !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+}

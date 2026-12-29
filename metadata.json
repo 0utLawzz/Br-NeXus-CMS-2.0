@@ -1,0 +1,6 @@
+{
+  "name": "BRANDEX NEXUS CMS 2.0",
+  "description": "Every Case. Every Stage. One System. End-to-end trademark and IP case management platform with payment-gated workflows, separated client/agent ledgers, journal monitoring, opposition proceedings, document vault, and A4 executive reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,649 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Identity & Validation Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNonNegNum(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isOptNum(data, key, maxVal) {
+      return !(key in data) || isNonNegNum(data[key], maxVal);
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'net2outlawzz@gmail.com';
+    }
+
+    function hasAdminMarker() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function userExists() {
+      return isVerified() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return isBootstrappedAdmin() ? 'admin'
+        : (userExists() && get(userDocPath(request.auth.uid)).data.active == true
+          ? get(userDocPath(request.auth.uid)).data.role
+          : 'none');
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || hasAdminMarker() || currentUserRole() == 'admin';
+    }
+
+    function isManager() {
+      return isAdmin() || currentUserRole() == 'manager';
+    }
+
+    function isFinance() {
+      return isAdmin() || currentUserRole() == 'manager' || currentUserRole() == 'finance';
+    }
+
+    function isCaseEditor() {
+      return isAdmin() || currentUserRole() in ['manager', 'associate'];
+    }
+
+    function isStaff() {
+      return isAdmin() || currentUserRole() in ['manager', 'associate', 'finance', 'viewer'];
+    }
+
+    function isValidTags(data) {
+      return !('tags' in data) || (
+        data.tags is list
+        && data.tags.size() <= 10
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+      );
+    }
+
+    function isSafeExternalUrl(val) {
+      return val is string && (val == '' || val.matches('^https?://.+'));
+    }
+
+    // ---- Validation Blueprints ----
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'title', 'role', 'active', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStr(data.email, 3, 200)
+        && isStr(data.displayName, 1, 120)
+        && isOptStr(data, 'title', 120)
+        && isOptStr(data, 'photoURL', 1000)
+        && data.role in ['admin', 'manager', 'associate', 'finance', 'viewer']
+        && data.active is bool
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['clientCode', 'name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['clientCode', 'name', 'companyName', 'email', 'phone', 'city', 'country', 'address', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isStr(data.clientCode, 2, 40)
+        && data.clientCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && isStr(data.name, 2, 160)
+        && isOptStr(data, 'companyName', 180)
+        && isOptStr(data, 'email', 200)
+        && isOptStr(data, 'phone', 60)
+        && isOptStr(data, 'city', 100)
+        && isOptStr(data, 'country', 100)
+        && isOptStr(data, 'address', 400)
+        && isOptStr(data, 'notes', 1000)
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidAgent(data) {
+      return data.keys().hasAll(['agentCode', 'name', 'active', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['agentCode', 'name', 'firmName', 'email', 'phone', 'city', 'specialty', 'active', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isStr(data.agentCode, 2, 40)
+        && data.agentCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && isStr(data.name, 2, 160)
+        && isOptStr(data, 'firmName', 180)
+        && isOptStr(data, 'email', 200)
+        && isOptStr(data, 'phone', 60)
+        && isOptStr(data, 'city', 100)
+        && isOptStr(data, 'specialty', 160)
+        && isOptStr(data, 'notes', 1000)
+        && data.active is bool
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll([
+          'caseRef', 'markName', 'stage', 'subStage', 'clientId',
+          's1Cleared', 's2Cleared', 's3Cleared', 's4Cleared', 'deliveryCleared',
+          'recFee', 'caseOpeningFee', 'deliveryConfirmed',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'caseRef', 'tmNumber', 'markName', 'markType', 'niceClass', 'city', 'jurisdiction',
+          'clientId', 'clientName', 'clientCode', 'agentId', 'agentName',
+          'stage', 'subStage', 'priority', 'filingDate', 'internalDeadline', 'statutoryDeadline',
+          'journalNumber', 'journalDate', 'journalPage', 'tags',
+          's1Fee', 's1Paid', 's1Cleared',
+          's2Fee', 's2Paid', 's2Cleared',
+          's3Fee', 's3Paid', 's3Cleared',
+          's4Fee', 's4Paid', 's4Cleared',
+          'deliveryFee', 'deliveryPaid', 'deliveryCleared',
+          'recFee', 'caseOpeningFee',
+          'deliveryConfirmed', 'deliveryConfirmedAt', 'courierName', 'deliveryTrackingNo', 'deliveredTo',
+          'certificateNumber', 'certificateDate',
+          'stoppedReason', 'stoppedAt', 'stoppedBy',
+          'notes', 'ownerId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.caseRef, 3, 60)
+        && data.caseRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && isOptStr(data, 'tmNumber', 80)
+        && isStr(data.markName, 1, 200)
+        && (!('markType' in data) || data.markType in ['Word', 'Device', 'Combined', 'Copyright'])
+        && isOptStr(data, 'niceClass', 20)
+        && isOptStr(data, 'city', 100)
+        && isOptStr(data, 'jurisdiction', 100)
+        && isValidId(data.clientId)
+        && isOptStr(data, 'clientName', 180)
+        && isOptStr(data, 'clientCode', 40)
+        && isOptStr(data, 'agentId', 128)
+        && isOptStr(data, 'agentName', 180)
+        && data.stage in ['stage_1', 'stage_2', 'stage_3', 'stage_4', 'completed', 'stopped']
+        && isStr(data.subStage, 2, 60)
+        && (!('priority' in data) || data.priority in ['Normal', 'High', 'Urgent'])
+        && isOptStr(data, 'filingDate', 40)
+        && isOptStr(data, 'internalDeadline', 40)
+        && isOptStr(data, 'statutoryDeadline', 40)
+        && isOptStr(data, 'journalNumber', 60)
+        && isOptStr(data, 'journalDate', 40)
+        && isOptStr(data, 'journalPage', 40)
+        && isValidTags(data)
+        && isOptNum(data, 's1Fee', 100000000)
+        && isOptNum(data, 's1Paid', 100000000)
+        && data.s1Cleared is bool
+        && isOptNum(data, 's2Fee', 100000000)
+        && isOptNum(data, 's2Paid', 100000000)
+        && data.s2Cleared is bool
+        && isOptNum(data, 's3Fee', 100000000)
+        && isOptNum(data, 's3Paid', 100000000)
+        && data.s3Cleared is bool
+        && isOptNum(data, 's4Fee', 100000000)
+        && isOptNum(data, 's4Paid', 100000000)
+        && data.s4Cleared is bool
+        && isOptNum(data, 'deliveryFee', 100000000)
+        && isOptNum(data, 'deliveryPaid', 100000000)
+        && data.deliveryCleared is bool
+        // Mandatory policy: Do not charge REC or case opening
+        && data.recFee == 0
+        && data.caseOpeningFee == 0
+        && data.deliveryConfirmed is bool
+        && isOptStr(data, 'deliveryConfirmedAt', 60)
+        && isOptStr(data, 'courierName', 120)
+        && isOptStr(data, 'deliveryTrackingNo', 120)
+        && isOptStr(data, 'deliveredTo', 160)
+        && isOptStr(data, 'certificateNumber', 100)
+        && isOptStr(data, 'certificateDate', 40)
+        && isOptStr(data, 'stoppedReason', 1000)
+        && isOptStr(data, 'stoppedAt', 60)
+        && isOptStr(data, 'stoppedBy', 120)
+        && isOptStr(data, 'notes', 2000)
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'createdBy', 160)
+        && isOptStr(data, 'updatedBy', 160)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function passesCasePaymentGates(prev, next) {
+      let stageChanged = next.stage != prev.stage;
+      let s1ToS2Ok = !(prev.stage == 'stage_1' && next.stage == 'stage_2') || (prev.s1Cleared == true);
+      let s2ToS3Ok = !(prev.stage == 'stage_2' && next.stage == 'stage_3') || (prev.s2Cleared == true);
+      let s3ToS4Ok = !(prev.stage == 'stage_3' && next.stage == 'stage_4') || (prev.s3Cleared == true);
+      let toCompletedOk = !(next.stage == 'completed') || (
+        prev.stage == 'stage_4'
+        && prev.s4Cleared == true
+        && prev.deliveryCleared == true
+        && next.deliveryConfirmed == true
+      );
+      let toStoppedOk = !(next.stage == 'stopped') || (
+        'stoppedReason' in next && next.stoppedReason is string && next.stoppedReason.size() >= 5
+      );
+      let noStageSkip = !stageChanged || (
+        (prev.stage == 'stage_1' && next.stage in ['stage_2', 'stopped'])
+        || (prev.stage == 'stage_2' && next.stage in ['stage_3', 'stopped'])
+        || (prev.stage == 'stage_3' && next.stage in ['stage_4', 'stopped'])
+        || (prev.stage == 'stage_4' && next.stage in ['completed', 'stopped'])
+      );
+      let prevAgent = ('agentId' in prev) ? prev.agentId : '';
+      let nextAgent = ('agentId' in next) ? next.agentId : '';
+      let agentGateOk = (nextAgent == '' || nextAgent == prevAgent) || (prev.s2Cleared == true || next.s2Cleared == true);
+      return s1ToS2Ok && s2ToS3Ok && s3ToS4Ok && toCompletedOk && toStoppedOk && noStageSkip && agentGateOk;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll(['caseId', 'caseRef', 'ledgerType', 'category', 'entryKind', 'amount', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'caseId', 'caseRef', 'ledgerType', 'category', 'entryKind', 'amount', 'status',
+          'receiptNumber', 'paymentMethod', 'partyId', 'partyName', 'referenceNote',
+          'recordedBy', 'entryDate', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.caseId)
+        && isStr(data.caseRef, 3, 60)
+        && data.ledgerType in ['client', 'agent']
+        && data.category in ['S1', 'S2', 'S3', 'S4', 'DELIVERY', 'AGENT_FEE', 'AGENT_EXPENSE', 'OTHER']
+        && data.entryKind in ['request', 'receipt', 'disbursement', 'adjustment']
+        && isNonNegNum(data.amount, 100000000)
+        && data.status in ['pending', 'partial', 'cleared', 'void']
+        && isOptStr(data, 'receiptNumber', 80)
+        && isOptStr(data, 'paymentMethod', 80)
+        && isOptStr(data, 'partyId', 128)
+        && isOptStr(data, 'partyName', 180)
+        && isOptStr(data, 'referenceNote', 600)
+        && isOptStr(data, 'recordedBy', 160)
+        && isOptStr(data, 'entryDate', 40)
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidOpposition(data) {
+      return data.keys().hasAll(['caseId', 'caseRef', 'opponentName', 'status', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'caseId', 'caseRef', 'opponentName', 'opponentCounsel', 'noticeNumber', 'noticeDate',
+          'statutoryDeadline', 'hearingDate', 'extensionUntil', 'status',
+          'responseSummary', 'evidenceNotes', 'outcomeNotes', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.caseId)
+        && isStr(data.caseRef, 3, 60)
+        && isStr(data.opponentName, 2, 200)
+        && isOptStr(data, 'opponentCounsel', 200)
+        && isOptStr(data, 'noticeNumber', 80)
+        && isOptStr(data, 'noticeDate', 40)
+        && isOptStr(data, 'statutoryDeadline', 40)
+        && isOptStr(data, 'hearingDate', 40)
+        && isOptStr(data, 'extensionUntil', 40)
+        && data.status in ['active', 'response_filed', 'evidence_stage', 'extension_requested', 'hearing_scheduled', 'dismissed', 'sustained', 'settled']
+        && isOptStr(data, 'responseSummary', 1500)
+        && isOptStr(data, 'evidenceNotes', 1500)
+        && isOptStr(data, 'outcomeNotes', 1500)
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidJournal(data) {
+      return data.keys().hasAll(['journalNumber', 'markName', 'matchStatus', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'journalNumber', 'publishDate', 'tmNumber', 'markName', 'niceClass',
+          'applicantName', 'pageNumber', 'matchedCaseId', 'matchedCaseRef',
+          'matchConfidence', 'matchStatus', 'notes', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.journalNumber, 1, 60)
+        && isOptStr(data, 'publishDate', 40)
+        && isOptStr(data, 'tmNumber', 80)
+        && isStr(data.markName, 1, 200)
+        && isOptStr(data, 'niceClass', 20)
+        && isOptStr(data, 'applicantName', 200)
+        && isOptStr(data, 'pageNumber', 40)
+        && isOptStr(data, 'matchedCaseId', 128)
+        && isOptStr(data, 'matchedCaseRef', 60)
+        && isOptNum(data, 'matchConfidence', 100)
+        && data.matchStatus in ['unmatched', 'suggested', 'confirmed', 'dismissed']
+        && isOptStr(data, 'notes', 1000)
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['caseId', 'caseRef', 'stage', 'category', 'fileName', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly([
+          'caseId', 'caseRef', 'stage', 'subStage', 'category', 'fileName',
+          'mimeType', 'fileSize', 'externalUrl', 'contentDataUrl', 'notes', 'uploadedBy',
+          'ownerId', 'createdAt'
+        ])
+        && isValidId(data.caseId)
+        && isStr(data.caseRef, 3, 60)
+        && isStr(data.stage, 2, 40)
+        && isOptStr(data, 'subStage', 60)
+        && isStr(data.category, 2, 80)
+        && isStr(data.fileName, 1, 200)
+        && isOptStr(data, 'mimeType', 120)
+        && isOptNum(data, 'fileSize', 50000000)
+        && (!('externalUrl' in data) || isSafeExternalUrl(data.externalUrl))
+        && isOptStr(data, 'contentDataUrl', 350000)
+        && isOptStr(data, 'notes', 600)
+        && isOptStr(data, 'uploadedBy', 160)
+        && isValidId(data.ownerId)
+        && isStr(data.createdAt, 10, 60);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['module', 'action', 'summary', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'caseId', 'caseRef', 'module', 'action', 'summary',
+          'fieldChanged', 'previousValue', 'newValue', 'correctionReason',
+          'actorUid', 'actorName', 'actorEmail', 'createdAt'
+        ])
+        && isOptStr(data, 'caseId', 128)
+        && isOptStr(data, 'caseRef', 60)
+        && isStr(data.module, 2, 60)
+        && isStr(data.action, 2, 100)
+        && isStr(data.summary, 1, 600)
+        && isOptStr(data, 'fieldChanged', 100)
+        && isOptStr(data, 'previousValue', 500)
+        && isOptStr(data, 'newValue', 500)
+        && isOptStr(data, 'correctionReason', 600)
+        && data.actorUid == request.auth.uid
+        && isOptStr(data, 'actorName', 160)
+        && isOptStr(data, 'actorEmail', 200)
+        && isStr(data.createdAt, 10, 60);
+    }
+
+    function isValidSavedView(data) {
+      return data.keys().hasAll(['name', 'userId', 'isShared', 'filters', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'userId', 'isShared', 'filters', 'createdAt', 'updatedAt'])
+        && isStr(data.name, 1, 100)
+        && isValidId(data.userId)
+        && data.isShared is bool
+        && data.filters is map
+        && isStr(data.createdAt, 10, 60)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['firmName', 'currency', 'defaultS1Fee', 'defaultS2Fee', 'defaultS3Fee', 'defaultS4Fee', 'defaultDeliveryFee', 'updatedAt'])
+        && data.keys().hasOnly([
+          'firmName', 'currency', 'defaultS1Fee', 'defaultS2Fee', 'defaultS3Fee', 'defaultS4Fee',
+          'defaultDeliveryFee', 'deadlineWarningDays', 'googleSheetsUrl', 'driveFolderUrl',
+          'demoSeeded', 'updatedBy', 'updatedAt'
+        ])
+        && isStr(data.firmName, 2, 180)
+        && isStr(data.currency, 1, 12)
+        && isNonNegNum(data.defaultS1Fee, 100000000)
+        && isNonNegNum(data.defaultS2Fee, 100000000)
+        && isNonNegNum(data.defaultS3Fee, 100000000)
+        && isNonNegNum(data.defaultS4Fee, 100000000)
+        && isNonNegNum(data.defaultDeliveryFee, 100000000)
+        && isOptNum(data, 'deadlineWarningDays', 365)
+        && (!('googleSheetsUrl' in data) || isSafeExternalUrl(data.googleSheetsUrl))
+        && (!('driveFolderUrl' in data) || isSafeExternalUrl(data.driveFolderUrl))
+        && (!('demoSeeded' in data) || data.demoSeeded is bool)
+        && isOptStr(data, 'updatedBy', 160)
+        && isStr(data.updatedAt, 10, 60);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'category', 'severity', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'caseId', 'caseRef', 'category', 'severity', 'title', 'message', 'isStatutory', 'read', 'createdAt'])
+        && isValidId(data.userId)
+        && isOptStr(data, 'caseId', 128)
+        && isOptStr(data, 'caseRef', 60)
+        && isStr(data.category, 2, 60)
+        && data.severity in ['info', 'warning', 'critical']
+        && isStr(data.title, 1, 180)
+        && isStr(data.message, 1, 600)
+        && (!('isStatutory' in data) || data.isStatutory is bool)
+        && data.read is bool
+        && isStr(data.createdAt, 10, 60);
+    }
+
+    // ---- Collection Rules ----
+
+    match /admins/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isBootstrappedAdmin() || (isAdmin() && isValidId(userId));
+      allow delete: if isBootstrappedAdmin() && userId != request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isManager());
+      allow list: if isManager();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && (
+          (isBootstrappedAdmin() && userId == request.auth.uid && incoming().role == 'admin')
+          || (userId == request.auth.uid && incoming().role == 'viewer' && incoming().active == true)
+          || isAdmin()
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (userId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'photoURL', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && userId != request.auth.uid;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isStaff() && isValidId(clientId);
+      allow list: if isStaff();
+      allow create: if isCaseEditor()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isCaseEditor()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(clientId);
+    }
+
+    match /agents/{agentId} {
+      allow get: if isStaff() && isValidId(agentId);
+      allow list: if isStaff();
+      allow create: if isManager()
+        && isValidId(agentId)
+        && isValidAgent(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isManager()
+        && isValidId(agentId)
+        && isValidAgent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(agentId);
+    }
+
+    match /cases/{caseId} {
+      allow get: if isStaff() && isValidId(caseId);
+      allow list: if isStaff();
+      allow create: if isCaseEditor()
+        && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().stage == 'stage_1'
+        && (incoming().agentId == '' || incoming().s2Cleared == true);
+      allow update: if isVerified()
+        && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Controlled admin override for audited corrections
+          isAdmin()
+          || (
+            // Terminal states are locked from non-admin modification
+            !(existing().stage in ['completed', 'stopped'])
+            && passesCasePaymentGates(existing(), incoming())
+            && (
+              // Finance role may update financial clearance flags synced with ledger
+              (isFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
+                's1Fee', 's1Paid', 's1Cleared',
+                's2Fee', 's2Paid', 's2Cleared',
+                's3Fee', 's3Paid', 's3Cleared',
+                's4Fee', 's4Paid', 's4Cleared',
+                'deliveryFee', 'deliveryPaid', 'deliveryCleared',
+                'updatedBy', 'updatedAt'
+              ]))
+              // Case editors may update workflow & case details (never bypassing payment flags)
+              || (isCaseEditor() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tmNumber', 'markName', 'markType', 'niceClass', 'city', 'jurisdiction',
+                'agentId', 'agentName', 'stage', 'subStage', 'priority',
+                'filingDate', 'internalDeadline', 'statutoryDeadline',
+                'journalNumber', 'journalDate', 'journalPage', 'tags',
+                'deliveryConfirmed', 'deliveryConfirmedAt', 'courierName', 'deliveryTrackingNo', 'deliveredTo',
+                'certificateNumber', 'certificateDate',
+                'stoppedReason', 'stoppedAt', 'stoppedBy',
+                'notes', 'updatedBy', 'updatedAt'
+              ]))
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(caseId);
+    }
+
+    match /ledger/{entryId} {
+      allow get: if isStaff() && isValidId(entryId);
+      allow list: if isStaff();
+      allow create: if isFinance()
+        && isValidId(entryId)
+        && isValidLedgerEntry(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isFinance()
+        && isValidId(entryId)
+        && isValidLedgerEntry(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().caseId == existing().caseId;
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /oppositions/{oppositionId} {
+      allow get: if isStaff() && isValidId(oppositionId);
+      allow list: if isStaff();
+      allow create: if isCaseEditor()
+        && isValidId(oppositionId)
+        && isValidOpposition(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isCaseEditor()
+        && isValidId(oppositionId)
+        && isValidOpposition(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(oppositionId);
+    }
+
+    match /journals/{journalId} {
+      allow get: if isStaff() && isValidId(journalId);
+      allow list: if isStaff();
+      allow create: if isCaseEditor()
+        && isValidId(journalId)
+        && isValidJournal(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isCaseEditor()
+        && isValidId(journalId)
+        && isValidJournal(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(journalId);
+    }
+
+    match /documents/{docId} {
+      allow get: if isStaff() && isValidId(docId);
+      allow list: if isStaff();
+      allow create: if isCaseEditor()
+        && isValidId(docId)
+        && isValidDocument(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow delete: if isManager() && isValidId(docId);
+      allow update: if false;
+    }
+
+    // Strictly immutable audit logs
+    match /auditLogs/{logId} {
+      allow get: if isStaff() && isValidId(logId);
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /savedViews/{viewId} {
+      allow get: if isVerified() && isValidId(viewId) && (existing().userId == request.auth.uid || existing().isShared == true || isAdmin());
+      allow list: if isVerified() && (resource.data.userId == request.auth.uid || resource.data.isShared == true || isAdmin());
+      allow create: if isStaff()
+        && isValidId(viewId)
+        && isValidSavedView(incoming())
+        && incoming().userId == request.auth.uid;
+      allow update: if isStaff()
+        && isValidId(viewId)
+        && isValidSavedView(incoming())
+        && incoming().userId == existing().userId
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(viewId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /settings/{settingId} {
+      allow get: if isStaff() && isValidId(settingId);
+      allow list: if isStaff();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isVerified() && isValidId(notifId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isStaff()
+        && isValidId(notifId)
+        && isValidNotification(incoming());
+      allow update: if isVerified()
+        && isValidId(notifId)
+        && isValidNotification(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerified() && isValidId(notifId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+  }
+}
