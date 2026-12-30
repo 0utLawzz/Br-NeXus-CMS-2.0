@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   Save,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import {
   AuditLog,
@@ -34,9 +35,11 @@ import {
 } from '../../lib/workflow';
 import {
   markNotificationRead,
+  removeLegacySampleData,
   saveSystemSettings,
   updateUserRole,
 } from '../../lib/cmsService';
+import { AUTHORIZED_VIEWER_EMAILS } from '../../lib/firebase';
 
 interface AdminOpsViewProps {
   mode: 'notifications' | 'reports' | 'audit' | 'settings';
@@ -397,6 +400,15 @@ export function AdminOpsView({
 
   // Settings & RBAC
   const isAdmin = profile.role === 'admin';
+  const hasLegacySampleRecords =
+    cases.some((c) => c.id.includes('-SAMPLE-')) ||
+    ledger.some((l) => l.id.includes('-SAMPLE-')) ||
+    journals.some((j) => j.id.includes('-SAMPLE-')) ||
+    documents.some((d) => d.id.includes('-SAMPLE-'));
+  const pendingViewers = AUTHORIZED_VIEWER_EMAILS.filter(
+    (email) => !users.some((u) => u.email.toLowerCase() === email.toLowerCase())
+  );
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -406,6 +418,23 @@ export function AdminOpsView({
       notify('System settings updated.');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to save settings.', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveSampleRecords = async () => {
+    setSaving(true);
+    try {
+      const removed = await removeLegacySampleData(profile);
+      await onRefresh();
+      notify(
+        removed > 0
+          ? `Removed ${removed} legacy sample records from database.`
+          : 'No legacy sample records remained.'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to remove sample records.', 'err');
     } finally {
       setSaving(false);
     }
@@ -523,10 +552,40 @@ export function AdminOpsView({
                   <td className="px-4 py-3">{u.active ? 'Active' : 'Suspended'}</td>
                 </tr>
               ))}
+              {pendingViewers.map((email) => (
+                <tr key={email} className="bg-[var(--surface-subtle)]/30">
+                  <td className="px-4 py-3 font-medium text-[var(--ink-muted)]">Pre-authorized Viewer</td>
+                  <td className="px-4 py-3 font-mono text-[var(--ink-muted)]">{email}</td>
+                  <td className="px-4 py-3 capitalize font-medium">viewer</td>
+                  <td className="px-4 py-3 text-[#C5A568] font-medium">Pending first sign-in</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {isAdmin && hasLegacySampleRecords && (
+        <div className="p-5 rounded-xl border border-red-300/70 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h4 className="font-display text-sm font-bold text-red-700 dark:text-red-300">
+              Existing Sample Records Detected
+            </h4>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              Remove previously loaded sample cases, clients, ledger entries, oppositions, journals, and documents. Real records are untouched.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleRemoveSampleRecords}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {saving ? 'Removing...' : 'Delete Sample Data'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

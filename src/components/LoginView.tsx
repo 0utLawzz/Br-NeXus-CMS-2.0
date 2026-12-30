@@ -22,7 +22,7 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
         {!imgErr && (
           <img
             src={HERO_IMG}
-            alt="Brandex Law Associates executive conference suite"
+            alt="BRANDEX LAW ASSOCIATE executive conference suite"
             referrerPolicy="no-referrer"
             onError={() => setImgErr(true)}
             className="absolute inset-0 w-full h-full object-cover opacity-55"
@@ -44,7 +44,7 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
 
         <div className="relative z-10 max-w-xl py-10 lg:py-0">
           <p className="text-xs font-medium tracking-wider text-[#C5A568] mb-3">
-            Brandex Law Associates · Intellectual Property Operations
+            BRANDEX LAW ASSOCIATE · Intellectual Property Operations
           </p>
           <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold leading-[1.15] tracking-tight text-white [text-wrap:balance]">
             Every Case. Every Stage. One System.
@@ -123,9 +123,17 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
               </p>
             </div>
             <p className="text-[11px] opacity-80">
-              New staff accounts enter with read-only viewer permissions until upgraded by a
-              Managing Partner Administrator.
+              Access is restricted to authorized Brandex workspace Google accounts. Viewer
+              accounts receive read-only access unless upgraded by the CEO / Director.
             </p>
+            <div className="pt-3 border-t border-[var(--line)]/70">
+              <div className="font-display text-xs font-bold tracking-wide text-[var(--ink)]">
+                EHTASHAM UD DIN SIDDIQUI
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">
+                Advocate (IP Attorney) · BRANDEX LAW ASSOCIATE · CEO / DIRECTOR
+              </div>
+            </div>
           </div>
         </div>
       </div>

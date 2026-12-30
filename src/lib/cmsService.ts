@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AUTHORIZED_VIEWER_EMAILS,
   BOOTSTRAPPED_ADMIN_EMAIL,
   OperationType,
   auth,
@@ -42,7 +43,6 @@ import {
   slugifyId,
 } from './workflow';
 import { normalizeTmDigits } from './brandexUtils';
-import { seedPortfolio } from './seedPortfolio';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -64,7 +64,11 @@ export async function ensureUserProfile(
 ): Promise<UserProfile> {
   const userRef = doc(db, 'users', uid);
   const ts = nowIso();
-  const isBootstrap = email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  const normalizedEmail = email.toLowerCase();
+  const isBootstrap = normalizedEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  const isAuthorizedViewer = AUTHORIZED_VIEWER_EMAILS.some(
+    (allowed) => allowed.toLowerCase() === normalizedEmail
+  );
 
   try {
     const snap = await getDoc(userRef);
@@ -87,11 +91,19 @@ export async function ensureUserProfile(
       return { id: uid, ...data };
     }
 
+    if (!isBootstrap && !isAuthorizedViewer) {
+      throw new Error(
+        `Access restricted: ${email} is not an authorized Brandex workspace account.`
+      );
+    }
+
     const newProfile: Omit<UserProfile, 'id'> = {
       uid,
       email,
-      displayName: displayName || email.split('@')[0] || 'Brandex User',
-      title: isBootstrap ? 'Managing Partner & System Admin' : 'Team Member',
+      displayName: isBootstrap
+        ? 'EHTASHAM UD DIN SIDDIQUI'
+        : displayName || email.split('@')[0] || 'Brandex User',
+      title: isBootstrap ? 'Advocate (IP Attorney) · CEO / Director' : 'Viewer Account',
       role: isBootstrap ? 'admin' : 'viewer',
       active: true,
       ...(photoURL ? { photoURL } : {}),
@@ -114,7 +126,7 @@ export async function ensureUserProfile(
       const sSnap = await getDoc(settingsRef);
       if (!sSnap.exists()) {
         await setDoc(settingsRef, {
-          firmName: 'Brandex Law Associates',
+          firmName: 'BRANDEX LAW ASSOCIATE',
           currency: 'PKR',
           defaultS1Fee: 18000,
           defaultS2Fee: 22000,
@@ -122,7 +134,6 @@ export async function ensureUserProfile(
           defaultS4Fee: 25000,
           defaultDeliveryFee: 2500,
           deadlineWarningDays: 14,
-          demoSeeded: false,
           updatedBy: newProfile.displayName,
           updatedAt: ts,
         });
@@ -130,6 +141,9 @@ export async function ensureUserProfile(
     }
     return { id: uid, ...newProfile };
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Access restricted:')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
   }
 }
@@ -150,7 +164,7 @@ export interface PortfolioSnapshot {
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   id: 'workspace',
-  firmName: 'Brandex Law Associates',
+  firmName: 'BRANDEX LAW ASSOCIATE',
   currency: 'PKR',
   defaultS1Fee: 18000,
   defaultS2Fee: 22000,
@@ -158,7 +172,6 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   defaultS4Fee: 25000,
   defaultDeliveryFee: 2500,
   deadlineWarningDays: 14,
-  demoSeeded: false,
   updatedAt: nowIso(),
 };
 
@@ -1009,7 +1022,6 @@ export async function saveSystemSettings(
     deadlineWarningDays: Math.max(1, Math.min(365, Number(next.deadlineWarningDays) || 14)),
     googleSheetsUrl: (next.googleSheetsUrl || '').trim(),
     driveFolderUrl: (next.driveFolderUrl || '').trim(),
-    demoSeeded: next.demoSeeded ?? false,
     updatedBy: profile.displayName,
     updatedAt: ts,
   };
@@ -1070,10 +1082,32 @@ export async function markNotificationRead(id: string): Promise<void> {
   }
 }
 
-export async function seedSamplePortfolio(profile: UserProfile): Promise<void> {
+export async function removeLegacySampleData(profile: UserProfile): Promise<number> {
+  const targetCollections = ['documents', 'oppositions', 'journals', 'ledger', 'cases', 'clients'] as const;
+  let removedCount = 0;
   try {
-    await seedPortfolio(db, profile);
+    for (const colName of targetCollections) {
+      const snap = await getDocs(query(collection(db, colName), limit(250)));
+      const sampleDocs = snap.docs.filter((d) => d.id.includes('-SAMPLE-'));
+      if (sampleDocs.length === 0) continue;
+      const batch = writeBatch(db);
+      for (const d of sampleDocs) {
+        batch.delete(d.ref);
+        removedCount += 1;
+      }
+      await batch.commit();
+    }
+    if (removedCount > 0) {
+      await setDoc(doc(db, 'auditLogs', slugifyId('AUD')), {
+        module: 'settings',
+        action: 'SAMPLE_DATA_REMOVED',
+        summary: `Removed ${removedCount} legacy sample records from workspace.`,
+        ...actorMeta(profile),
+        createdAt: nowIso(),
+      });
+    }
+    return removedCount;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'seed/portfolio');
+    handleFirestoreError(error, OperationType.DELETE, 'cleanup/sampleData');
   }
 }

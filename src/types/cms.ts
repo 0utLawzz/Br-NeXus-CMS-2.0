@@ -265,7 +265,6 @@ export interface SystemSettings {
   deadlineWarningDays: number;
   googleSheetsUrl?: string;
   driveFolderUrl?: string;
-  demoSeeded?: boolean;
   updatedBy?: string;
   updatedAt: string;
 }

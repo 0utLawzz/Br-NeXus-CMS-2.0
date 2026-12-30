@@ -11,7 +11,6 @@ import {
   ArrowUpRight,
   AlertCircle,
   BookOpenCheck,
-  Database,
   Lock,
   Plus,
   Scale,
@@ -43,8 +42,6 @@ interface DashboardViewProps {
   journals: JournalEntry[];
   settings: SystemSettings;
   profile: UserProfile;
-  seeding: boolean;
-  onSeedSample: () => Promise<void>;
   onOpenCase: (id: string) => void;
   onNewCase: () => void;
   onNavigate: (m: ModuleKey) => void;
@@ -57,8 +54,6 @@ export function DashboardView({
   journals,
   settings,
   profile,
-  seeding,
-  onSeedSample,
   onOpenCase,
   onNewCase,
   onNavigate,
@@ -73,22 +68,11 @@ export function DashboardView({
           Initialize Your Brandex Command Center
         </h2>
         <p className="text-sm text-[var(--ink-muted)] mt-2 max-w-lg mx-auto leading-relaxed">
-          Your isolated development database is connected and ready. Open your first trademark
-          application or load a realistic 8-case sample portfolio spanning all 4 workflow stages,
-          payment gates, oppositions, journal matches, and certificates.
+          Your workspace database is connected and ready. Open your first trademark or copyright
+          application to begin tracking all 4 workflow stages, payment gates, oppositions,
+          journal matches, and certificates.
         </p>
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-          {profile.role === 'admin' && (
-            <button
-              type="button"
-              onClick={onSeedSample}
-              disabled={seeding}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#351354] hover:bg-[#44196b] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              <Database className="w-4 h-4" />
-              {seeding ? 'Loading Portfolio...' : 'Load Sample Portfolio'}
-            </button>
-          )}
           <button
             type="button"
             onClick={onNewCase}

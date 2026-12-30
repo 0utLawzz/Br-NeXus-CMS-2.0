@@ -52,6 +52,15 @@ service cloud.firestore {
         && request.auth.token.email.lower() == 'net2outlawzz@gmail.com';
     }
 
+    function isAuthorizedViewerEmail() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'brandex004@gmail.com',
+          'brandex786@gmail.com'
+        ];
+    }
+
     function hasAdminMarker() {
       return isVerified()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
@@ -423,7 +432,7 @@ service cloud.firestore {
         && incoming().uid == userId
         && (
           (isBootstrappedAdmin() && userId == request.auth.uid && incoming().role == 'admin')
-          || (userId == request.auth.uid && incoming().role == 'viewer' && incoming().active == true)
+          || (isAuthorizedViewerEmail() && userId == request.auth.uid && incoming().role == 'viewer' && incoming().active == true)
           || isAdmin()
         );
       allow update: if isVerified()

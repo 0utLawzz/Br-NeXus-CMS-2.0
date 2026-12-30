@@ -32,7 +32,6 @@ import {
   PortfolioSnapshot,
   ensureUserProfile,
   loadPortfolio,
-  seedSamplePortfolio,
 } from './lib/cmsService';
 import { exportPortfolioExcel } from './lib/exports';
 import { ModuleKey, UserProfile } from './types/cms';
@@ -128,7 +127,6 @@ function AppShell() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot>(EMPTY_PORTFOLIO);
   const [dataLoading, setDataLoading] = useState(false);
-  const [seeding, setSeeding] = useState(false);
 
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -196,7 +194,11 @@ function AppShell() {
           setAuthReady(true);
           await refreshData(prof);
         } catch (err) {
-          setAuthError(err instanceof Error ? err.message : 'Unable to initialize user profile.');
+          const msg = err instanceof Error ? err.message : 'Unable to initialize user profile.';
+          if (msg.startsWith('Access restricted:')) {
+            await signOut(auth).catch(() => {});
+          }
+          setAuthError(msg);
           setProfile(null);
           setAuthReady(true);
         }
@@ -226,20 +228,6 @@ function AppShell() {
     setSelectedCaseId(null);
     setPrintCaseId(null);
     await signOut(auth);
-  };
-
-  const handleSeedSample = async () => {
-    if (!profile) return;
-    setSeeding(true);
-    try {
-      await seedSamplePortfolio(profile);
-      await refreshData(profile);
-      notify('Sample Brandex portfolio loaded into isolated database.');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load sample portfolio.', 'err');
-    } finally {
-      setSeeding(false);
-    }
   };
 
   const handleExportExcel = () => {
@@ -349,8 +337,15 @@ function AppShell() {
           </div>
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-white truncate">{profile.displayName}</div>
-              <div className="text-[11px] text-[#C5A568] capitalize">{profile.role}</div>
+              <div className="text-xs font-semibold text-white truncate">
+                {profile.role === 'admin' ? 'EHTASHAM UD DIN SIDDIQUI' : profile.displayName}
+              </div>
+              <div
+                className="text-[11px] text-[#C5A568] truncate"
+                title={profile.role === 'admin' ? 'Advocate (IP Attorney) · CEO / Director' : profile.role}
+              >
+                {profile.role === 'admin' ? 'Advocate (IP Attorney) · CEO' : profile.role}
+              </div>
             </div>
           )}
           {!sidebarCollapsed && (
@@ -466,8 +461,6 @@ function AppShell() {
               journals={portfolio.journals}
               settings={portfolio.settings}
               profile={profile}
-              seeding={seeding}
-              onSeedSample={handleSeedSample}
               onOpenCase={setSelectedCaseId}
               onNewCase={() => setShowNewCase(true)}
               onNavigate={setActiveModule}

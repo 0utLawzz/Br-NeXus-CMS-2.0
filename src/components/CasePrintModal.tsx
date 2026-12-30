@@ -320,10 +320,18 @@ export function CasePrintModal({
                 Certified extract issued from {settings.firmName} ({'BRANDEX NEXUS CMS 2.0'}). Financial clearance reflects verified ledger entries.
               </p>
             </div>
-            <div className="text-center min-w-[200px]">
+            <div className="text-center min-w-[230px]">
               <div className="h-10 border-b border-[#1B1126]" />
-              <div className="font-semibold text-[#1B1126] mt-1.5">Chief Executive Officer</div>
-              <div className="text-[11px] text-[#5C4F6B]">{settings.firmName}</div>
+              <div className="font-display font-bold text-[#1B1126] tracking-wide mt-2">
+                EHTASHAM UD DIN SIDDIQUI
+              </div>
+              <div className="text-[11px] font-medium text-[#351354]">Advocate (IP Attorney)</div>
+              <div className="text-[11px] font-semibold text-[#5C4F6B] tracking-wide">
+                BRANDEX LAW ASSOCIATE
+              </div>
+              <div className="text-[10px] font-bold text-[#FF6418] tracking-wider mt-0.5">
+                CEO / DIRECTOR
+              </div>
             </div>
           </div>
         </div>
