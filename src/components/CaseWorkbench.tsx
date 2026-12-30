@@ -5,18 +5,18 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
   FileText,
+  Image as ImageIcon,
   Lock,
   Printer,
   ShieldAlert,
   StopCircle,
   Trash2,
   Upload,
-  UserCheck,
   X,
 } from 'lucide-react';
 import {
-  AgentRecord,
   AuditLog,
   CaseDocument,
   CaseRecord,
@@ -25,7 +25,6 @@ import {
   LedgerCategory,
   LedgerEntry,
   LedgerEntryKind,
-  LedgerType,
   OppositionEvent,
   OppositionStatus,
   SystemSettings,
@@ -36,7 +35,6 @@ import {
   STAGE_ORDER,
   SUB_STAGE_LABELS,
   WORKFLOW_STAGES,
-  checkAgentAssignmentGate,
   checkStageTransitionGate,
   formatCurrency,
   formatShortDate,
@@ -45,7 +43,6 @@ import {
 } from '../lib/workflow';
 import {
   applyControlledCorrection,
-  assignAgentToCase,
   createDocumentRecord,
   createOppositionEvent,
   deleteDocumentRecord,
@@ -55,10 +52,18 @@ import {
   updateCertificateDetails,
   updateOppositionEvent,
 } from '../lib/cmsService';
+import { CasePlanPanel } from './CasePlanPanel';
+import {
+  DocumentPreviewModal,
+  EMPTY_UPLOAD,
+  FileUploadField,
+  PendingUploadValue,
+} from './FileUploadField';
+import { DOC_CATEGORIES, formatBytes, isImageDataUrl } from '../lib/uploadUtils';
+import { playSfx } from '../lib/sfx';
 
 interface CaseWorkbenchProps {
   caseItem: CaseRecord;
-  agents: AgentRecord[];
   ledger: LedgerEntry[];
   oppositions: OppositionEvent[];
   documents: CaseDocument[];
@@ -71,11 +76,10 @@ interface CaseWorkbenchProps {
   notify: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-type WorkbenchTab = 'workflow' | 'ledger' | 'oppositions' | 'documents' | 'certificate' | 'audit';
+type WorkbenchTab = 'workflow' | 'plan' | 'ledger' | 'oppositions' | 'documents' | 'certificate' | 'audit';
 
 export function CaseWorkbench({
   caseItem,
-  agents,
   ledger,
   oppositions,
   documents,
@@ -95,31 +99,41 @@ export function CaseWorkbench({
   const [stopReason, setStopReason] = useState('');
 
   // Quick ledger entry form
-  const [ledgerType, setLedgerType] = useState<LedgerType>('client');
   const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('S1');
   const [ledgerKind, setLedgerKind] = useState<LedgerEntryKind>('receipt');
   const [ledgerAmount, setLedgerAmount] = useState<string>('');
   const [ledgerReceipt, setLedgerReceipt] = useState('');
   const [ledgerMethod, setLedgerMethod] = useState('Bank Transfer');
   const [ledgerNote, setLedgerNote] = useState('');
-
-  // Agent assignment
-  const [selectedAgentId, setSelectedAgentId] = useState(caseItem.agentId || '');
+  const [ledgerUpload, setLedgerUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
 
   // Opposition form
   const [oppName, setOppName] = useState('');
   const [oppNotice, setOppNotice] = useState('');
   const [oppDeadline, setOppDeadline] = useState('');
   const [oppCounsel, setOppCounsel] = useState('');
+  const [oppUpload, setOppUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
+
+  // Workflow quick stage document upload
+  const [stageDocCat, setStageDocCat] = useState<string>('Filing Receipt');
+  const [stageDocUpload, setStageDocUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
+
+  // Header artwork upload
+  const [showArtworkUploader, setShowArtworkUploader] = useState(false);
+  const [artworkUpload, setArtworkUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
 
   // Document form
-  const [docCategory, setDocCategory] = useState('Filing Receipt');
+  const [docCategory, setDocCategory] = useState<string>('Mark Artwork / Logo');
   const [docFileName, setDocFileName] = useState('');
-  const [docExternalUrl, setDocExternalUrl] = useState('');
   const [docNotes, setDocNotes] = useState('');
-  const [docDataUrl, setDocDataUrl] = useState('');
-  const [docMime, setDocMime] = useState('');
-  const [docSize, setDocSize] = useState(0);
+  const [docUpload, setDocUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
+
+  // Certificate quick upload
+  const [certDocCat, setCertDocCat] = useState<'Registration Certificate' | 'Courier Receipt'>('Registration Certificate');
+  const [certDocUpload, setCertDocUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
+
+  // Lightbox preview
+  const [previewDoc, setPreviewDoc] = useState<CaseDocument | null>(null);
 
   // Certificate & Dispatch form
   const [certNo, setCertNo] = useState(caseItem.certificateNumber || '');
@@ -143,65 +157,101 @@ export function CaseWorkbench({
   const caseOpps = oppositions.filter((o) => o.caseId === caseItem.id);
   const caseDocs = documents.filter((d) => d.caseId === caseItem.id);
   const caseLogs = auditLogs.filter((a) => a.caseId === caseItem.id);
+  const artworkDoc = caseDocs.find(
+    (d) => d.category === 'Mark Artwork / Logo' && isImageDataUrl(d.contentDataUrl)
+  );
 
   const nextStageIdx = STAGE_ORDER.indexOf(caseItem.stage) + 1;
   const nextStage: CaseStage | null =
     nextStageIdx > 0 && nextStageIdx < STAGE_ORDER.length ? STAGE_ORDER[nextStageIdx] : null;
   const nextGate = nextStage ? checkStageTransitionGate(caseItem, nextStage) : null;
-  const agentGate = checkAgentAssignmentGate(caseItem);
 
   const activeStageMeta = WORKFLOW_STAGES.find((s) => s.key === caseItem.stage);
 
-  const runAction = async (fn: () => Promise<void>, successMsg: string) => {
+  const runAction = async (
+    fn: () => Promise<void>,
+    successMsg: string,
+    sfxKind: 'success' | 'advance' | 'upload' = 'success'
+  ) => {
     setBusy(true);
     try {
       await fn();
       await onRefresh();
+      playSfx(sfxKind);
       notify(successMsg, 'ok');
     } catch (err) {
+      playSfx('error');
       notify(err instanceof Error ? err.message : 'Operation failed.', 'err');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setDocFileName(file.name);
-    setDocMime(file.type || 'application/octet-stream');
-    setDocSize(file.size);
-    if (file.size <= 240 * 1024) {
-      const reader = new FileReader();
-      reader.onload = () => setDocDataUrl(typeof reader.result === 'string' ? reader.result : '');
-      reader.readAsDataURL(file);
-    } else {
-      setDocDataUrl('');
-      notify('File exceeds 240KB inline preview limit — attach a Google Drive link or smaller scan.', 'err');
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-sm flex justify-end">
-      <div className="w-full max-w-4xl h-full bg-[var(--surface)] text-[var(--ink)] border-l border-[var(--line)] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-sm flex justify-end animate-fade-in">
+      <div className="w-full max-w-4xl h-full bg-[var(--surface)] text-[var(--ink)] border-l border-[var(--line)] shadow-2xl flex flex-col overflow-hidden animate-slide-right">
         {/* Workbench Header */}
         <div className="px-6 py-4 bg-[#20132E] text-white flex items-start justify-between gap-4 border-b border-[#C5A568]/25">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#C5A568] font-mono">
-              <span>{caseItem.caseRef}</span>
-              <span>·</span>
-              <span>{caseItem.tmNumber || 'TM Pending'}</span>
-              <span>·</span>
-              <span>Class {caseItem.niceClass || '—'}</span>
-              <span>·</span>
-              <span>{caseItem.clientName}</span>
-            </div>
-            <h2 className="font-display text-xl font-bold tracking-tight mt-1 truncate">
-              {caseItem.markName}
-            </h2>
-            <div className="text-xs text-white/75 mt-0.5">
-              {STAGE_LABELS[caseItem.stage]} · {SUB_STAGE_LABELS[caseItem.subStage] || caseItem.subStage}
-              {caseItem.agentName ? ` · Agent: ${caseItem.agentName}` : ' · Unassigned'}
+          <div className="flex items-start gap-3.5 min-w-0">
+            {artworkDoc ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playSfx('click');
+                  setPreviewDoc(artworkDoc);
+                }}
+                className="w-12 h-12 rounded-xl bg-white p-1 border border-[#C5A568]/50 shadow-sm shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform"
+                title="Preview Mark Artwork / Logo"
+              >
+                <img
+                  src={artworkDoc.contentDataUrl}
+                  alt={caseItem.markName}
+                  className="w-full h-full object-contain"
+                />
+              </button>
+            ) : (
+              canEditCase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSfx('click');
+                    setShowArtworkUploader((s) => !s);
+                  }}
+                  className="w-12 h-12 rounded-xl bg-white/10 hover:bg-white/20 border border-dashed border-white/30 flex flex-col items-center justify-center gap-0.5 text-[9px] text-white/80 shrink-0 cursor-pointer transition-colors"
+                  title="Upload Mark Artwork / Logo"
+                >
+                  <ImageIcon className="w-4 h-4 text-[#FF6418]" />
+                  <span>Logo</span>
+                </button>
+              )
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#C5A568] font-mono">
+                <span>{caseItem.caseRef}</span>
+                <span>·</span>
+                <span>{caseItem.tmNumber || 'TM Pending'}</span>
+                <span>·</span>
+                <span>Class {caseItem.niceClass || '—'}</span>
+                <span>·</span>
+                <span>{caseItem.clientName}</span>
+              </div>
+              <h2 className="font-display text-xl font-bold tracking-tight mt-1 truncate">
+                {caseItem.markName}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-white/75 mt-0.5">
+                <span>
+                  {STAGE_LABELS[caseItem.stage]} · {SUB_STAGE_LABELS[caseItem.subStage] || caseItem.subStage}
+                </span>
+                {artworkDoc && canEditCase && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArtworkUploader((s) => !s)}
+                    className="text-[11px] text-[#C5A568] hover:underline cursor-pointer"
+                  >
+                    {showArtworkUploader ? 'Hide logo uploader' : 'Replace logo'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -225,6 +275,69 @@ export function CaseWorkbench({
           </div>
         </div>
 
+        {/* Inline Header Artwork Uploader */}
+        {showArtworkUploader && canEditCase && (
+          <div className="px-6 py-3 bg-[var(--surface-subtle)] border-b border-[var(--line)] space-y-2 animate-fade-up">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">Upload Mark Artwork / Logo / Design</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowArtworkUploader(false);
+                  setArtworkUpload(EMPTY_UPLOAD);
+                }}
+                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="flex-1">
+                <FileUploadField
+                  compact
+                  imageOnly
+                  value={artworkUpload}
+                  onChange={setArtworkUpload}
+                  label="Choose logo / design image"
+                  onWarn={(m) => notify(m, 'err')}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={busy || (!artworkUpload.contentDataUrl && !artworkUpload.externalUrl)}
+                onClick={() =>
+                  runAction(
+                    async () => {
+                      await createDocumentRecord(
+                        {
+                          caseItem,
+                          stage: caseItem.stage,
+                          subStage: caseItem.subStage,
+                          category: 'Mark Artwork / Logo',
+                          fileName: artworkUpload.fileName || `${caseItem.markName} Logo`,
+                          mimeType: artworkUpload.mimeType,
+                          fileSize: artworkUpload.fileSize,
+                          externalUrl: artworkUpload.externalUrl,
+                          contentDataUrl: artworkUpload.contentDataUrl,
+                          notes: 'Uploaded from Case Workbench header.',
+                        },
+                        profile
+                      );
+                      setArtworkUpload(EMPTY_UPLOAD);
+                      setShowArtworkUploader(false);
+                    },
+                    'Mark artwork saved to case vault.',
+                    'upload'
+                  )
+                }
+                className="px-3.5 py-2 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                Save Artwork
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Interactive Stage Progress Ribbon */}
         <div className="px-6 py-3.5 bg-[var(--surface-subtle)] border-b border-[var(--line)]">
           <div className="flex items-center justify-between text-xs mb-2">
@@ -233,7 +346,9 @@ export function CaseWorkbench({
           </div>
           <div className="h-2 w-full rounded-full bg-[var(--line)] overflow-hidden">
             <div
-              className="h-full rounded-full transition-all duration-300"
+              className={`h-full rounded-full transition-all duration-500 ${
+                caseItem.stage !== 'stopped' && progress > 0 && progress < 100 ? 'progress-sheen' : ''
+              }`}
               style={{
                 width: `${progress}%`,
                 backgroundColor: caseItem.stage === 'stopped' ? '#DC2626' : '#FF6418',
@@ -269,6 +384,7 @@ export function CaseWorkbench({
           {(
             [
               { id: 'workflow', label: 'Workflow & Gates' },
+              { id: 'plan', label: 'Case Plan' },
               { id: 'ledger', label: `Ledger (${caseLedger.length})` },
               { id: 'oppositions', label: `Oppositions (${caseOpps.length})` },
               { id: 'documents', label: `Documents (${caseDocs.length})` },
@@ -279,7 +395,10 @@ export function CaseWorkbench({
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                playSfx('toggle');
+                setTab(t.id);
+              }}
               className={`px-3.5 py-3 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                 tab === t.id
                   ? 'border-[#FF6418] text-[#351354] dark:text-white'
@@ -312,7 +431,7 @@ export function CaseWorkbench({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {[
                     { title: 'S1 Payment Gate', rule: 'Stage 1 → Stage 2', cleared: caseItem.s1Cleared, fee: caseItem.s1Fee, paid: caseItem.s1Paid },
-                    { title: 'S2 Payment Gate', rule: 'Agent Assign & Stage 2 → Stage 3', cleared: caseItem.s2Cleared, fee: caseItem.s2Fee, paid: caseItem.s2Paid },
+                    { title: 'S2 Payment Gate', rule: 'Stage 2 → Stage 3', cleared: caseItem.s2Cleared, fee: caseItem.s2Fee, paid: caseItem.s2Paid },
                     { title: 'S3 Payment Gate', rule: 'Stage 3 → Stage 4', cleared: caseItem.s3Cleared, fee: caseItem.s3Fee, paid: caseItem.s3Paid },
                     { title: 'S4 Registration Gate', rule: 'Stage 4 → Complete', cleared: caseItem.s4Cleared, fee: caseItem.s4Fee, paid: caseItem.s4Paid },
                     { title: 'Delivery Charges Gate', rule: 'Stage 4 → Complete', cleared: caseItem.deliveryCleared, fee: caseItem.deliveryFee, paid: caseItem.deliveryPaid },
@@ -410,7 +529,8 @@ export function CaseWorkbench({
                                 getDefaultSubStage(nextStage),
                                 profile
                               ),
-                            `Advanced to ${STAGE_LABELS[nextStage]}.`
+                            `Advanced to ${STAGE_LABELS[nextStage]}.`,
+                            'advance'
                           )
                         }
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer shrink-0"
@@ -423,46 +543,69 @@ export function CaseWorkbench({
                 </div>
               )}
 
-              {/* Agent Assignment (Strictly gated by S2 payment cleared) */}
-              {!isTerminal && (
-                <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
-                  <div className="flex items-center justify-between gap-3 mb-2">
-                    <h3 className="font-display text-sm font-bold flex items-center gap-2">
-                      <UserCheck className="w-4 h-4 text-[#C5A568]" />
-                      Agent Assignment
-                    </h3>
-                    <span className="text-xs text-[var(--ink-muted)]">
-                      {agentGate.allowed ? 'S2 Gate Open' : 'Locked until S2 Cleared'}
+              {/* Quick Stage Document Upload */}
+              {canEditCase && (
+                <div className="p-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold">
+                      <Upload className="w-3.5 h-3.5 text-[#FF6418]" />
+                      Quick Stage Proof / Document Upload
+                    </div>
+                    <span className="text-[11px] text-[var(--ink-muted)]">
+                      Saves directly to {STAGE_LABELS[caseItem.stage].split(' — ')[0]} vault
                     </span>
                   </div>
-                  <div className="flex flex-col sm:flex-row gap-3 mt-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                     <select
-                      value={selectedAgentId}
-                      onChange={(e) => setSelectedAgentId(e.target.value)}
-                      disabled={!agentGate.allowed || !canEditCase}
-                      className="flex-1 px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-sm disabled:opacity-50"
+                      value={stageDocCat}
+                      onChange={(e) => setStageDocCat(e.target.value)}
+                      className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-xs shrink-0"
                     >
-                      <option value="">Select external agent...</option>
-                      {agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name} — {a.city} ({a.agentCode})
+                      {DOC_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
                         </option>
                       ))}
                     </select>
+                    <div className="flex-1 min-w-0">
+                      <FileUploadField
+                        compact
+                        value={stageDocUpload}
+                        onChange={setStageDocUpload}
+                        label="Attach receipt, notice or logo"
+                        onWarn={(m) => notify(m, 'err')}
+                      />
+                    </div>
                     <button
                       type="button"
-                      disabled={!agentGate.allowed || !selectedAgentId || !canEditCase || busy}
-                      onClick={() => {
-                        const agent = agents.find((a) => a.id === selectedAgentId);
-                        if (!agent) return;
+                      disabled={busy || (!stageDocUpload.fileName && !stageDocUpload.externalUrl)}
+                      onClick={() =>
                         runAction(
-                          () => assignAgentToCase(caseItem, agent, profile),
-                          `Assigned ${agent.name} to ${caseItem.caseRef}.`
-                        );
-                      }}
-                      className="px-4 py-2 rounded-lg bg-[#351354] hover:bg-[#44196b] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0"
+                          async () => {
+                            await createDocumentRecord(
+                              {
+                                caseItem,
+                                stage: caseItem.stage,
+                                subStage: caseItem.subStage,
+                                category: stageDocCat,
+                                fileName: stageDocUpload.fileName || stageDocCat,
+                                mimeType: stageDocUpload.mimeType,
+                                fileSize: stageDocUpload.fileSize,
+                                externalUrl: stageDocUpload.externalUrl,
+                                contentDataUrl: stageDocUpload.contentDataUrl,
+                                notes: `Quick upload from ${SUB_STAGE_LABELS[caseItem.subStage] || caseItem.subStage}.`,
+                              },
+                              profile
+                            );
+                            setStageDocUpload(EMPTY_UPLOAD);
+                          },
+                          `${stageDocCat} saved to stage vault.`,
+                          'upload'
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-[#351354] hover:bg-[#4b1f75] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
                     >
-                      Assign Agent
+                      Upload
                     </button>
                   </div>
                 </div>
@@ -591,7 +734,7 @@ export function CaseWorkbench({
                       await recordLedgerTransaction(
                         {
                           caseItem,
-                          ledgerType,
+                          ledgerType: 'client',
                           category: ledgerCat,
                           entryKind: ledgerKind,
                           amount: amt,
@@ -603,9 +746,30 @@ export function CaseWorkbench({
                         ledger,
                         profile
                       );
+                      if (
+                        canEditCase &&
+                        (ledgerUpload.contentDataUrl || ledgerUpload.externalUrl)
+                      ) {
+                        await createDocumentRecord(
+                          {
+                            caseItem,
+                            stage: caseItem.stage,
+                            subStage: caseItem.subStage,
+                            category: 'Payment Receipt',
+                            fileName: ledgerUpload.fileName || `${ledgerCat} Receipt ${ledgerReceipt || ''}`.trim(),
+                            mimeType: ledgerUpload.mimeType,
+                            fileSize: ledgerUpload.fileSize,
+                            externalUrl: ledgerUpload.externalUrl,
+                            contentDataUrl: ledgerUpload.contentDataUrl,
+                            notes: ledgerNote || `Attached to ${ledgerCat} ${ledgerKind} (${settings.currency} ${amt}).`,
+                          },
+                          profile
+                        );
+                      }
                       setLedgerAmount('');
                       setLedgerReceipt('');
                       setLedgerNote('');
+                      setLedgerUpload(EMPTY_UPLOAD);
                     }, 'Ledger entry saved and payment gates synchronized.');
                   }}
                   className="p-5 rounded-xl border border-[var(--line)] bg-[var(--canvas)] space-y-4"
@@ -616,40 +780,18 @@ export function CaseWorkbench({
                       Ledger is the financial source of truth
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <select
-                      value={ledgerType}
-                      onChange={(e) => {
-                        const t = e.target.value as LedgerType;
-                        setLedgerType(t);
-                        setLedgerCat(t === 'client' ? 'S1' : 'AGENT_FEE');
-                        setLedgerKind(t === 'client' ? 'receipt' : 'disbursement');
-                      }}
-                      className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
-                    >
-                      <option value="client">Client Ledger</option>
-                      <option value="agent">Agent Ledger</option>
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <select
                       value={ledgerCat}
                       onChange={(e) => setLedgerCat(e.target.value as LedgerCategory)}
                       className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
                     >
-                      {ledgerType === 'client' ? (
-                        <>
-                          <option value="S1">S1 — Application</option>
-                          <option value="S2">S2 — Processing / Agent</option>
-                          <option value="S3">S3 — Publication / DN</option>
-                          <option value="S4">S4 — Registration</option>
-                          <option value="DELIVERY">Delivery Charges</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="AGENT_FEE">Agent Fee</option>
-                          <option value="AGENT_EXPENSE">Agent Expense</option>
-                          <option value="OTHER">Other</option>
-                        </>
-                      )}
+                      <option value="S1">S1 — Application</option>
+                      <option value="S2">S2 — Processing</option>
+                      <option value="S3">S3 — Publication / DN</option>
+                      <option value="S4">S4 — Registration</option>
+                      <option value="DELIVERY">Delivery Charges</option>
+                      <option value="OTHER">Other</option>
                     </select>
                     <select
                       value={ledgerKind}
@@ -695,7 +837,20 @@ export function CaseWorkbench({
                       className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
                     />
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    {canEditCase ? (
+                      <FileUploadField
+                        compact
+                        value={ledgerUpload}
+                        onChange={setLedgerUpload}
+                        label="Attach Payment Slip / Receipt"
+                        onWarn={(m) => notify(m, 'err')}
+                      />
+                    ) : (
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        Receipt uploads require editor permissions.
+                      </span>
+                    )}
                     <button
                       type="submit"
                       disabled={busy}
@@ -765,46 +920,73 @@ export function CaseWorkbench({
                         },
                         profile
                       );
+                      if (oppUpload.contentDataUrl || oppUpload.externalUrl) {
+                        await createDocumentRecord(
+                          {
+                            caseItem,
+                            stage: caseItem.stage,
+                            subStage: caseItem.subStage,
+                            category: 'Opposition Brief',
+                            fileName: oppUpload.fileName || `Opposition Notice - ${oppName}`,
+                            mimeType: oppUpload.mimeType,
+                            fileSize: oppUpload.fileSize,
+                            externalUrl: oppUpload.externalUrl,
+                            contentDataUrl: oppUpload.contentDataUrl,
+                            notes: `Opponent: ${oppName}${oppNotice ? ` · Notice ${oppNotice}` : ''}`,
+                          },
+                          profile
+                        );
+                      }
                       setOppName('');
                       setOppNotice('');
                       setOppDeadline('');
                       setOppCounsel('');
+                      setOppUpload(EMPTY_UPLOAD);
                     }, 'Opposition proceeding logged.');
                   }}
-                  className="p-4 rounded-xl border border-[var(--line)] bg-[var(--canvas)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                  className="p-4 rounded-xl border border-[var(--line)] bg-[var(--canvas)] space-y-3"
                 >
-                  <input
-                    required
-                    value={oppName}
-                    onChange={(e) => setOppName(e.target.value)}
-                    placeholder="Opponent party name *"
-                    className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
-                  />
-                  <input
-                    value={oppCounsel}
-                    onChange={(e) => setOppCounsel(e.target.value)}
-                    placeholder="Opponent counsel"
-                    className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
-                  />
-                  <input
-                    value={oppNotice}
-                    onChange={(e) => setOppNotice(e.target.value)}
-                    placeholder="Notice number"
-                    className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] font-mono text-xs"
-                  />
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <input
+                      required
+                      value={oppName}
+                      onChange={(e) => setOppName(e.target.value)}
+                      placeholder="Opponent party name *"
+                      className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
+                    />
+                    <input
+                      value={oppCounsel}
+                      onChange={(e) => setOppCounsel(e.target.value)}
+                      placeholder="Opponent counsel"
+                      className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
+                    />
+                    <input
+                      value={oppNotice}
+                      onChange={(e) => setOppNotice(e.target.value)}
+                      placeholder="Notice number"
+                      className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] font-mono text-xs"
+                    />
                     <input
                       type="date"
                       value={oppDeadline}
                       onChange={(e) => setOppDeadline(e.target.value)}
-                      className="flex-1 px-2.5 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] font-mono text-xs"
+                      className="px-2.5 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] font-mono text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <FileUploadField
+                      compact
+                      value={oppUpload}
+                      onChange={setOppUpload}
+                      label="Attach Notice / Brief / Evidence"
+                      onWarn={(m) => notify(m, 'err')}
                     />
                     <button
                       type="submit"
                       disabled={busy}
-                      className="px-3 py-2 rounded-lg bg-[#351354] text-white text-xs font-semibold cursor-pointer shrink-0"
+                      className="px-4 py-2 rounded-lg bg-[#351354] hover:bg-[#4b1f75] text-white text-xs font-semibold cursor-pointer shrink-0"
                     >
-                      Add
+                      Add Opposition
                     </button>
                   </div>
                 </form>
@@ -862,29 +1044,34 @@ export function CaseWorkbench({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!docFileName.trim()) return notify('Select a file or enter document name.', 'err');
-                    runAction(async () => {
-                      await createDocumentRecord(
-                        {
-                          caseItem,
-                          stage: caseItem.stage,
-                          subStage: caseItem.subStage,
-                          category: docCategory,
-                          fileName: docFileName,
-                          mimeType: docMime,
-                          fileSize: docSize,
-                          externalUrl: docExternalUrl,
-                          contentDataUrl: docDataUrl,
-                          notes: docNotes,
-                        },
-                        profile
-                      );
-                      setDocFileName('');
-                      setDocExternalUrl('');
-                      setDocNotes('');
-                      setDocDataUrl('');
-                      setDocSize(0);
-                    }, 'Document stored in stage vault.');
+                    const finalName = docFileName.trim() || docUpload.fileName.trim();
+                    if (!finalName && !docUpload.externalUrl.trim()) {
+                      return notify('Drop a file, enter a title, or paste a Google Drive link.', 'err');
+                    }
+                    runAction(
+                      async () => {
+                        await createDocumentRecord(
+                          {
+                            caseItem,
+                            stage: caseItem.stage,
+                            subStage: caseItem.subStage,
+                            category: docCategory,
+                            fileName: finalName || docCategory,
+                            mimeType: docUpload.mimeType,
+                            fileSize: docUpload.fileSize,
+                            externalUrl: docUpload.externalUrl,
+                            contentDataUrl: docUpload.contentDataUrl,
+                            notes: docNotes,
+                          },
+                          profile
+                        );
+                        setDocFileName('');
+                        setDocNotes('');
+                        setDocUpload(EMPTY_UPLOAD);
+                      },
+                      'Document stored in stage vault.',
+                      'upload'
+                    );
                   }}
                   className="p-4 rounded-xl border border-[var(--line)] bg-[var(--canvas)] space-y-3"
                 >
@@ -894,40 +1081,46 @@ export function CaseWorkbench({
                       onChange={(e) => setDocCategory(e.target.value)}
                       className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
                     >
-                      <option>Filing Receipt</option>
-                      <option>TM Application Form</option>
-                      <option>Power of Attorney</option>
-                      <option>Examination Report</option>
-                      <option>Hearing Notice</option>
-                      <option>Journal Extract</option>
-                      <option>Demand Note</option>
-                      <option>Opposition Brief</option>
-                      <option>Registration Certificate</option>
-                      <option>Courier Receipt</option>
+                      {DOC_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
                     </select>
                     <input
                       value={docFileName}
                       onChange={(e) => setDocFileName(e.target.value)}
-                      placeholder="Document title / filename *"
+                      placeholder="Custom document title (optional)"
                       className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
                     />
                     <input
-                      value={docExternalUrl}
-                      onChange={(e) => setDocExternalUrl(e.target.value)}
-                      placeholder="Optional Google Drive URL (https://...)"
+                      value={docNotes}
+                      onChange={(e) => setDocNotes(e.target.value)}
+                      placeholder="Notes / reference (optional)"
                       className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs font-medium cursor-pointer hover:bg-[var(--surface-subtle)]">
-                      <Upload className="w-3.5 h-3.5 text-[#FF6418]" />
-                      Choose Local File (&le;240KB preview)
-                      <input type="file" onChange={handleFilePick} className="hidden" />
-                    </label>
+                  <FileUploadField
+                    value={docUpload}
+                    onChange={(next) => {
+                      setDocUpload(next);
+                      if (!docFileName && next.fileName && next.fileName !== 'External Link') {
+                        setDocFileName(next.fileName);
+                      }
+                    }}
+                    imageOnly={docCategory === 'Mark Artwork / Logo'}
+                    label={
+                      docCategory === 'Mark Artwork / Logo'
+                        ? 'Upload Mark Artwork / Logo / Design'
+                        : 'Upload Stage Document, Scan or Proof'
+                    }
+                    onWarn={(m) => notify(m, 'err')}
+                  />
+                  <div className="flex justify-end">
                     <button
                       type="submit"
                       disabled={busy}
-                      className="px-4 py-2 rounded-lg bg-[#351354] text-white text-xs font-semibold cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-[#351354] hover:bg-[#4b1f75] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
                       Save to Vault
                     </button>
@@ -936,52 +1129,86 @@ export function CaseWorkbench({
               )}
 
               <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-xl overflow-hidden">
-                {caseDocs.map((d) => (
-                  <div key={d.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/50">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <FileText className="w-4 h-4 text-[#351354] dark:text-[#C5A568] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold truncate">{d.fileName}</div>
-                        <div className="text-[11px] text-[var(--ink-muted)]">
-                          {d.category} · {STAGE_LABELS[d.stage as CaseStage] || d.stage} · {formatShortDate(d.createdAt)}
+                {caseDocs.map((d) => {
+                  const isImg = isImageDataUrl(d.contentDataUrl);
+                  const canPreview = isImg || Boolean(d.contentDataUrl?.startsWith('data:application/pdf'));
+                  return (
+                    <div key={d.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/50 transition-colors">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {isImg ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSfx('click');
+                              setPreviewDoc(d);
+                            }}
+                            className="w-10 h-10 rounded-lg border border-[var(--line)] bg-white p-0.5 shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform"
+                            title="Preview image"
+                          >
+                            <img src={d.contentDataUrl} alt={d.fileName} className="w-full h-full object-contain" />
+                          </button>
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-[#351354]/8 dark:bg-[#C5A568]/12 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4 text-[#351354] dark:text-[#C5A568]" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{d.fileName}</div>
+                          <div className="text-[11px] text-[var(--ink-muted)]">
+                            {d.category} · {STAGE_LABELS[d.stage as CaseStage] || d.stage}
+                            {d.fileSize ? ` · ${formatBytes(d.fileSize)}` : ''} · {formatShortDate(d.createdAt)}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canPreview && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSfx('click');
+                              setPreviewDoc(d);
+                            }}
+                            className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[#351354] dark:text-[#C5A568] cursor-pointer"
+                            title="Preview"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                        )}
+                        {d.contentDataUrl && (
+                          <a
+                            href={d.contentDataUrl}
+                            download={d.fileName}
+                            className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)]"
+                            title="Download"
+                          >
+                            <Download className="w-4 h-4" />
+                          </a>
+                        )}
+                        {d.externalUrl && (
+                          <a
+                            href={d.externalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[#FF6418]"
+                            title="Open Drive Link"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+                        )}
+                        {['admin', 'manager'].includes(profile.role) && (
+                          <button
+                            type="button"
+                            onClick={() => runAction(() => deleteDocumentRecord(d, profile), 'Document removed.')}
+                            className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 cursor-pointer"
+                            title="Remove"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {d.contentDataUrl && (
-                        <a
-                          href={d.contentDataUrl}
-                          download={d.fileName}
-                          className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)]"
-                          title="Download"
-                        >
-                          <Download className="w-4 h-4" />
-                        </a>
-                      )}
-                      {d.externalUrl && (
-                        <a
-                          href={d.externalUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[#FF6418]"
-                          title="Open Drive Link"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </a>
-                      )}
-                      {['admin', 'manager'].includes(profile.role) && (
-                        <button
-                          type="button"
-                          onClick={() => runAction(() => deleteDocumentRecord(d, profile), 'Document removed.')}
-                          className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 cursor-pointer"
-                          title="Remove"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {caseDocs.length === 0 && (
                   <p className="p-6 text-xs text-center text-[var(--ink-muted)]">
                     No stage documents uploaded yet.
@@ -1090,7 +1317,76 @@ export function CaseWorkbench({
                   </div>
                 )}
               </div>
+
+              {canEditCase && (
+                <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-display text-xs font-bold uppercase tracking-wide text-[#351354] dark:text-[#C5A568]">
+                      Upload Certificate Scan or Courier Receipt
+                    </h4>
+                    <select
+                      value={certDocCat}
+                      onChange={(e) =>
+                        setCertDocCat(e.target.value as 'Registration Certificate' | 'Courier Receipt')
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-xs"
+                    >
+                      <option value="Registration Certificate">Registration Certificate</option>
+                      <option value="Courier Receipt">Courier Receipt</option>
+                    </select>
+                  </div>
+                  <FileUploadField
+                    value={certDocUpload}
+                    onChange={setCertDocUpload}
+                    label={`Upload ${certDocCat}`}
+                    onWarn={(m) => notify(m, 'err')}
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy || (!certDocUpload.contentDataUrl && !certDocUpload.externalUrl)}
+                      onClick={() =>
+                        runAction(
+                          async () => {
+                            await createDocumentRecord(
+                              {
+                                caseItem,
+                                stage: caseItem.stage,
+                                subStage: caseItem.subStage,
+                                category: certDocCat,
+                                fileName: certDocUpload.fileName || `${caseItem.caseRef} ${certDocCat}`,
+                                mimeType: certDocUpload.mimeType,
+                                fileSize: certDocUpload.fileSize,
+                                externalUrl: certDocUpload.externalUrl,
+                                contentDataUrl: certDocUpload.contentDataUrl,
+                                notes: `${certNo ? `Cert #${certNo}` : ''}${trackingNo ? ` · Tracking ${trackingNo}` : ''}`.trim(),
+                              },
+                              profile
+                            );
+                            setCertDocUpload(EMPTY_UPLOAD);
+                          },
+                          `${certDocCat} uploaded to case vault.`,
+                          'upload'
+                        )
+                      }
+                      className="px-4 py-2 rounded-lg bg-[#351354] hover:bg-[#4b1f75] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      Save {certDocCat}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+          )}
+
+          {/* TAB: OPERATIONAL CASE PLAN */}
+          {tab === 'plan' && (
+            <CasePlanPanel
+              caseItem={caseItem}
+              profile={profile}
+              canEdit={canEditCase && !isTerminal}
+              notify={notify}
+            />
           )}
 
           {/* TAB 6: AUDIT TRAIL */}
@@ -1118,6 +1414,8 @@ export function CaseWorkbench({
           )}
         </div>
       </div>
+
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
     </div>
   );
 }

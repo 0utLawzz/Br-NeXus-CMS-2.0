@@ -5,12 +5,13 @@ import {
   LedgerCategory,
   LedgerEntry,
   LedgerEntryKind,
-  LedgerType,
   SystemSettings,
   UserProfile,
 } from '../../types/cms';
 import { formatCurrency, formatShortDate } from '../../lib/workflow';
-import { recordLedgerTransaction } from '../../lib/cmsService';
+import { recordLedgerTransaction, createDocumentRecord } from '../../lib/cmsService';
+import { EMPTY_UPLOAD, FileUploadField, PendingUploadValue } from '../FileUploadField';
+import { playSfx } from '../../lib/sfx';
 
 interface FinanceViewProps {
   cases: CaseRecord[];
@@ -31,27 +32,22 @@ export function FinanceView({
   onOpenCase,
   notify,
 }: FinanceViewProps) {
-  const [ledgerTab, setLedgerTab] = useState<'all' | 'client' | 'agent' | 'outstanding'>('all');
+  const [ledgerTab, setLedgerTab] = useState<'all' | 'client' | 'outstanding'>('all');
   const [caseId, setCaseId] = useState(cases[0]?.id || '');
-  const [type, setType] = useState<LedgerType>('client');
   const [category, setCategory] = useState<LedgerCategory>('S1');
   const [kind, setKind] = useState<LedgerEntryKind>('receipt');
   const [amount, setAmount] = useState('');
   const [receiptNumber, setReceiptNumber] = useState('');
   const [method, setMethod] = useState('Bank Transfer');
   const [note, setNote] = useState('');
+  const [receiptUpload, setReceiptUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
   const [busy, setBusy] = useState(false);
 
   const canFinance = ['admin', 'manager', 'finance'].includes(profile.role);
+  const canUpload = ['admin', 'manager', 'associate'].includes(profile.role);
 
   const clientReceipts = ledger
     .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status !== 'void')
-    .reduce((s, l) => s + l.amount, 0);
-  const agentPaid = ledger
-    .filter((l) => l.ledgerType === 'agent' && (l.entryKind === 'disbursement' || l.entryKind === 'receipt') && l.status !== 'void')
-    .reduce((s, l) => s + l.amount, 0);
-  const agentPending = ledger
-    .filter((l) => l.ledgerType === 'agent' && l.entryKind === 'request' && l.status === 'pending')
     .reduce((s, l) => s + l.amount, 0);
 
   const outstandingCases = cases
@@ -69,8 +65,6 @@ export function FinanceView({
   const visibleEntries =
     ledgerTab === 'client'
       ? ledger.filter((l) => l.ledgerType === 'client')
-      : ledgerTab === 'agent'
-      ? ledger.filter((l) => l.ledgerType === 'agent')
       : ledger;
 
   const handlePost = async (e: React.FormEvent) => {
@@ -84,7 +78,7 @@ export function FinanceView({
       await recordLedgerTransaction(
         {
           caseItem: target,
-          ledgerType: type,
+          ledgerType: 'client',
           category,
           entryKind: kind,
           amount: amt,
@@ -96,11 +90,30 @@ export function FinanceView({
         ledger,
         profile
       );
+      if (canUpload && (receiptUpload.contentDataUrl || receiptUpload.externalUrl)) {
+        await createDocumentRecord(
+          {
+            caseItem: target,
+            stage: target.stage,
+            subStage: target.subStage,
+            category: 'Payment Receipt',
+            fileName: receiptUpload.fileName || `${target.caseRef}-${category}-receipt`,
+            mimeType: receiptUpload.mimeType,
+            fileSize: receiptUpload.fileSize,
+            externalUrl: receiptUpload.externalUrl,
+            contentDataUrl: receiptUpload.contentDataUrl,
+            notes: `Ledger ${category} ${kind} (${receiptNumber || 'no ref'}).`,
+          },
+          profile
+        );
+      }
+      playSfx('success');
       setAmount('');
       setReceiptNumber('');
       setNote('');
+      setReceiptUpload(EMPTY_UPLOAD);
       await onRefresh();
-      notify('Ledger entry posted & case payment gates synced.');
+      notify('Ledger entry posted & case payment gates synchronized.');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to post entry.', 'err');
     } finally {
@@ -111,29 +124,17 @@ export function FinanceView({
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] card-lift">
           <div className="text-xs text-[var(--ink-muted)]">Client Receipts (Cleared)</div>
           <div className="font-mono text-2xl font-bold mt-1.5 text-emerald-700 dark:text-emerald-400">
             {formatCurrency(clientReceipts, settings.currency)}
           </div>
         </div>
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] card-lift">
           <div className="text-xs text-[var(--ink-muted)]">Client Outstanding Balance</div>
           <div className="font-mono text-2xl font-bold mt-1.5 text-[#FF6418]">
             {formatCurrency(totalOutstanding, settings.currency)}
-          </div>
-        </div>
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
-          <div className="text-xs text-[var(--ink-muted)]">Agent Disbursements Paid</div>
-          <div className="font-mono text-2xl font-bold mt-1.5 text-[#351354] dark:text-[#C5A568]">
-            {formatCurrency(agentPaid, settings.currency)}
-          </div>
-        </div>
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
-          <div className="text-xs text-[var(--ink-muted)]">Agent Payables Pending</div>
-          <div className="font-mono text-2xl font-bold mt-1.5">
-            {formatCurrency(agentPending, settings.currency)}
           </div>
         </div>
       </div>
@@ -142,7 +143,7 @@ export function FinanceView({
       <div className="px-4 py-3 rounded-lg border border-[#C5A568]/40 bg-[#C5A568]/10 text-xs flex items-center gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#C5A568] shrink-0" />
         <span>
-          <strong>Revised Payment Policy:</strong> REC and case opening fees are strictly {formatCurrency(0, settings.currency)}. Client and agent ledgers are strictly separated.
+          <strong>Revised Payment Policy:</strong> REC and case opening fees are strictly {formatCurrency(0, settings.currency)}. The ledger is the single financial source of truth.
         </span>
       </div>
 
@@ -150,7 +151,7 @@ export function FinanceView({
       {canFinance && cases.length > 0 && (
         <form onSubmit={handlePost} className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] space-y-4">
           <h3 className="font-display text-sm font-bold">Post Ledger Entry (Request / Receipt / Disbursement)</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <select
               value={caseId}
               onChange={(e) => setCaseId(e.target.value)}
@@ -163,38 +164,16 @@ export function FinanceView({
               ))}
             </select>
             <select
-              value={type}
-              onChange={(e) => {
-                const t = e.target.value as LedgerType;
-                setType(t);
-                setCategory(t === 'client' ? 'S1' : 'AGENT_FEE');
-                setKind(t === 'client' ? 'receipt' : 'disbursement');
-              }}
-              className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)]"
-            >
-              <option value="client">Client Ledger</option>
-              <option value="agent">Agent Ledger</option>
-            </select>
-            <select
               value={category}
               onChange={(e) => setCategory(e.target.value as LedgerCategory)}
               className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)]"
             >
-              {type === 'client' ? (
-                <>
-                  <option value="S1">S1 — Stage 1</option>
-                  <option value="S2">S2 — Stage 2 / Agent</option>
-                  <option value="S3">S3 — Stage 3 / DN</option>
-                  <option value="S4">S4 — Registration</option>
-                  <option value="DELIVERY">Delivery Charges</option>
-                </>
-              ) : (
-                <>
-                  <option value="AGENT_FEE">Agent Fee</option>
-                  <option value="AGENT_EXPENSE">Agent Expense</option>
-                  <option value="OTHER">Other</option>
-                </>
-              )}
+              <option value="S1">S1 — Stage 1</option>
+              <option value="S2">S2 — Stage 2</option>
+              <option value="S3">S3 — Stage 3 / DN</option>
+              <option value="S4">S4 — Registration</option>
+              <option value="DELIVERY">Delivery Charges</option>
+              <option value="OTHER">Other</option>
             </select>
             <select
               value={kind}
@@ -241,11 +220,23 @@ export function FinanceView({
             <button
               type="submit"
               disabled={busy}
-              className="px-4 py-2 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white font-semibold cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-[#FF6418] hover:bg-[#e55612] active:scale-[0.98] text-white font-semibold cursor-pointer disabled:opacity-50 transition-all"
             >
               {busy ? 'Posting...' : 'Record Entry'}
             </button>
           </div>
+          {canUpload && (
+            <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[var(--ink-muted)]">Attach payment slip / receipt scan (optional):</span>
+              <FileUploadField
+                compact
+                value={receiptUpload}
+                onChange={setReceiptUpload}
+                label="Attach Receipt / Slip"
+                onWarn={(msg) => notify(msg, 'err')}
+              />
+            </div>
+          )}
         </form>
       )}
 
@@ -254,7 +245,6 @@ export function FinanceView({
         {[
           { id: 'all', label: `All Entries (${ledger.length})` },
           { id: 'client', label: 'Client Ledger' },
-          { id: 'agent', label: 'Agent Ledger' },
           { id: 'outstanding', label: `Outstanding (${outstandingCases.length})` },
         ].map((t) => (
           <button

@@ -251,9 +251,13 @@ export function AdminOpsView({
     const clientCollected = ledger
       .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status !== 'void')
       .reduce((s, l) => s + l.amount, 0);
-    const agentSpent = ledger
-      .filter((l) => l.ledgerType === 'agent' && (l.entryKind === 'disbursement' || l.entryKind === 'receipt') && l.status !== 'void')
-      .reduce((s, l) => s + l.amount, 0);
+    const clientOutstanding = cases
+      .filter((c) => c.stage !== 'stopped')
+      .reduce((sum, c) => {
+        const due = (c.s1Fee || 0) + (c.s2Fee || 0) + (c.s3Fee || 0) + (c.s4Fee || 0) + (c.deliveryFee || 0);
+        const paid = (c.s1Paid || 0) + (c.s2Paid || 0) + (c.s3Paid || 0) + (c.s4Paid || 0) + (c.deliveryPaid || 0);
+        return sum + Math.max(0, due - paid);
+      }, 0);
 
     return (
       <div className="space-y-6">
@@ -308,9 +312,9 @@ export function AdminOpsView({
                   </div>
                 </div>
                 <div className="p-4 rounded-lg bg-[var(--canvas)] border border-[var(--line)]">
-                  <div className="text-[var(--ink-muted)]">Agent Disbursements</div>
-                  <div className="font-mono text-lg font-bold text-[#351354] dark:text-[#C5A568] mt-1">
-                    {formatCurrency(agentSpent, settings.currency)}
+                  <div className="text-[var(--ink-muted)]">Outstanding Balance</div>
+                  <div className="font-mono text-lg font-bold text-[#FF6418] mt-1">
+                    {formatCurrency(clientOutstanding, settings.currency)}
                   </div>
                 </div>
               </div>
@@ -477,7 +481,7 @@ export function AdminOpsView({
         <div className="px-5 py-4 border-b border-[var(--line)]">
           <h3 className="font-display text-sm font-bold">User Roles &amp; Access Control</h3>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Admin: full + controlled corrections · Manager: agents/docs/cases · Associate: case ops · Finance: ledger · Viewer: read-only
+            Admin: full + controlled corrections · Manager: docs/cases · Associate: case ops · Finance: ledger · Viewer: read-only
           </p>
         </div>
         <div className="overflow-x-auto">

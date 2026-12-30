@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { CasePriority, ClientRecord, MarkType, SystemSettings, UserProfile } from '../types/cms';
-import { createCaseRecord } from '../lib/cmsService';
+import { CasePriority, CaseRecord, ClientRecord, MarkType, SystemSettings, UserProfile } from '../types/cms';
+import { createCaseRecord, createDocumentRecord } from '../lib/cmsService';
 import { DEFAULT_TAG_SUGGESTIONS, NICE_CLASSES, formatCurrency } from '../lib/workflow';
+import { normalizeTmDigits } from '../lib/brandexUtils';
+import { EMPTY_UPLOAD, FileUploadField, PendingUploadValue } from './FileUploadField';
+import { playSfx } from '../lib/sfx';
 
 interface NewCaseModalProps {
   clients: ClientRecord[];
+  existingCases: CaseRecord[];
   settings: SystemSettings;
   profile: UserProfile;
   nextRefSuggestion: string;
@@ -15,6 +19,7 @@ interface NewCaseModalProps {
 
 export function NewCaseModal({
   clients,
+  existingCases,
   settings,
   profile,
   nextRefSuggestion,
@@ -39,6 +44,7 @@ export function NewCaseModal({
   const [s4Fee, setS4Fee] = useState(settings.defaultS4Fee);
   const [deliveryFee, setDeliveryFee] = useState(settings.defaultDeliveryFee);
   const [notes, setNotes] = useState('');
+  const [artwork, setArtwork] = useState<PendingUploadValue>(EMPTY_UPLOAD);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,11 +54,22 @@ export function NewCaseModal({
     );
   };
 
+  const normTm = normalizeTmDigits(tmNumber);
+  const duplicateTmCase =
+    normTm.length >= 4
+      ? existingCases.find((c) => normalizeTmDigits(c.tmNumber) === normTm)
+      : undefined;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!markName.trim()) return setError('Mark name is required.');
     if (!clientId) return setError('Please select or create a client first.');
+    if (duplicateTmCase) {
+      return setError(
+        `TM/CPR number matches existing case ${duplicateTmCase.caseRef} (${duplicateTmCase.tmNumber}). Digits-only duplicates are blocked to preserve legal identifier integrity.`
+      );
+    }
     const client = clients.find((c) => c.id === clientId);
     setSaving(true);
     try {
@@ -81,6 +98,24 @@ export function NewCaseModal({
         },
         profile
       );
+      if (artwork.contentDataUrl || artwork.externalUrl || artwork.fileName) {
+        await createDocumentRecord(
+          {
+            caseItem: created,
+            stage: 'stage_1',
+            subStage: 'application_filed',
+            category: 'Mark Artwork / Logo',
+            fileName: artwork.fileName || `${created.caseRef}-artwork`,
+            mimeType: artwork.mimeType,
+            fileSize: artwork.fileSize,
+            externalUrl: artwork.externalUrl,
+            contentDataUrl: artwork.contentDataUrl,
+            notes: `Uploaded on case opening (${markType} mark).`,
+          },
+          profile
+        );
+      }
+      playSfx('success');
       onCreated(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create case.');
@@ -90,8 +125,8 @@ export function NewCaseModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl overflow-hidden my-6">
+    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+      <div className="w-full max-w-2xl rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl overflow-hidden my-6 animate-scale-in">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)] bg-[#351354] text-white">
           <div>
             <h2 className="font-display text-base font-bold">Open New Application</h2>
@@ -133,8 +168,17 @@ export function NewCaseModal({
                 value={tmNumber}
                 onChange={(e) => setTmNumber(e.target.value)}
                 placeholder="e.g. TM-783210"
-                className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6418]"
+                className={`mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--canvas)] font-mono text-sm focus:outline-none focus:ring-2 ${
+                  duplicateTmCase
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-[var(--line)] focus:ring-[#FF6418]'
+                }`}
               />
+              {duplicateTmCase && (
+                <span className="block text-[11px] text-red-600 dark:text-red-400 mt-1">
+                  Matches {duplicateTmCase.caseRef} ({duplicateTmCase.tmNumber})
+                </span>
+              )}
             </label>
             <label className="block">
               <span className="text-xs font-medium text-[var(--ink-muted)]">Priority</span>
@@ -174,6 +218,23 @@ export function NewCaseModal({
                 <option value="Copyright">Copyright</option>
               </select>
             </label>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[var(--ink-muted)]">
+                Mark Artwork / Logo / Design {markType !== 'Word' ? '(Recommended)' : '(Optional)'}
+              </span>
+              <span className="text-[11px] text-[var(--ink-muted)]">Auto-saved to Document Vault</span>
+            </div>
+            <FileUploadField
+              value={artwork}
+              onChange={setArtwork}
+              imageOnly
+              label="Upload trademark logo, device, or label design"
+              hint="PNG, JPG, WEBP, SVG · Auto-compressed for preview & A4 print"
+              onWarn={(msg) => setError(msg)}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

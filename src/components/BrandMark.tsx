@@ -3,32 +3,36 @@ import { useState } from 'react';
 interface BrandMarkProps {
   dark?: boolean;
   size?: 'sm' | 'md' | 'lg';
+  variant?: 'banner' | 'clean' | 'compact';
   showWordmark?: boolean;
   showTagline?: boolean;
 }
 
-const LIGHT_LOGO = '/src/assets/images/brandex_mark_light_1798568122636.jpg';
-const DARK_LOGO = '/src/assets/images/brandex_mark_dark_1798568123392.jpg';
+const BANNER_LOGO = '/branding/brandex-logo-b.png';
+const CLEAN_LOGO = '/branding/brandex-logo-a.png';
+const ICON_LOGO = '/branding/brandex-logo-12.png';
 
 export function BrandMark({
   dark = false,
   size = 'md',
+  variant = 'banner',
   showWordmark = true,
   showTagline = false,
 }: BrandMarkProps) {
   const [imgError, setImgError] = useState(false);
-  const dim = size === 'sm' ? 'w-8 h-8' : size === 'lg' ? 'w-11 h-11' : 'w-9 h-9';
 
-  return (
-    <div className="flex items-center gap-3 min-w-0">
+  // Collapsed square monogram
+  if (!showWordmark || variant === 'compact') {
+    const dim = size === 'sm' ? 'w-9 h-9' : size === 'lg' ? 'w-12 h-12' : 'w-10 h-10';
+    return (
       <div
-        className={`${dim} rounded-lg overflow-hidden shrink-0 flex items-center justify-center border ${
-          dark ? 'border-[#C5A568]/30 bg-[#20132E]' : 'border-[#351354]/15 bg-white'
+        className={`${dim} rounded-xl overflow-hidden shrink-0 flex items-center justify-center border transition-transform duration-200 hover:scale-105 ${
+          dark ? 'border-[#C5A568]/35 bg-[#20132E]' : 'border-[#351354]/20 bg-white'
         }`}
       >
         {!imgError ? (
           <img
-            src={dark ? DARK_LOGO : LIGHT_LOGO}
+            src={ICON_LOGO}
             alt="Brandex Nexus monogram"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
@@ -38,25 +42,42 @@ export function BrandMark({
           <svg viewBox="0 0 36 36" className="w-6 h-6" aria-hidden="true">
             <path d="M18 3L31 18L18 33L5 18L18 3Z" fill={dark ? '#FFFFFF' : '#351354'} />
             <path d="M18 9L25 18L18 27L11 18L18 9Z" fill="#FF6418" />
-            <path d="M18 13L22 18L18 23L14 18L18 13Z" fill="#C5A568" />
           </svg>
         )}
       </div>
+    );
+  }
 
-      {showWordmark && (
-        <div className="min-w-0">
-          <div
-            className={`font-display font-bold tracking-tight whitespace-nowrap truncate ${
-              size === 'lg' ? 'text-lg' : 'text-[15px]'
+  const heightCls = size === 'sm' ? 'h-9' : size === 'lg' ? 'h-14' : 'h-11';
+
+  return (
+    <div className="flex flex-col items-start min-w-0">
+      <div className="group relative inline-flex items-center shrink-0">
+        {!imgError ? (
+          <img
+            src={variant === 'clean' ? CLEAN_LOGO : BANNER_LOGO}
+            alt="BRANDEX — Get Legal"
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className={`${heightCls} w-auto object-contain rounded-lg transition-transform duration-200 group-hover:scale-[1.02] drop-shadow-sm`}
+          />
+        ) : (
+          <span
+            className={`font-display font-bold tracking-tight ${
+              size === 'lg' ? 'text-xl' : 'text-base'
             } ${dark ? 'text-white' : 'text-[#351354]'}`}
           >
             BRANDEX NEXUS
-          </div>
-          {showTagline && (
-            <div className={`text-xs truncate ${dark ? 'text-[#C5A568]' : 'text-[#5C4F6B]'}`}>
-              Every Case. Every Stage. One System.
-            </div>
-          )}
+          </span>
+        )}
+      </div>
+      {showTagline && (
+        <div
+          className={`text-[11px] font-medium tracking-wide mt-1.5 truncate ${
+            dark ? 'text-[#C5A568]' : 'text-[#5C4F6B]'
+          }`}
+        >
+          Every Case. Every Stage. One System.
         </div>
       )}
     </div>

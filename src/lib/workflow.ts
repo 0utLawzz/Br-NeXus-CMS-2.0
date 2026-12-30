@@ -55,13 +55,13 @@ export const WORKFLOW_STAGES: StageMeta[] = [
     title: 'Stage 2 — Processing',
     shortTitle: 'Processing',
     color: '#6D28D9',
-    exitGateLabel: 'S2 payment cleared required for Agent Assignment & Stage 3',
+    exitGateLabel: 'S2 payment cleared required to enter Stage 3',
     subStages: [
       {
         key: 'assigned',
         label: 'Assigned',
         shortLabel: 'Assigned',
-        description: 'Case assigned to counsel/agent (requires S2 cleared).',
+        description: 'Case assigned internally for processing (requires S2 cleared).',
       },
       {
         key: 'hearing',
@@ -289,17 +289,6 @@ export function checkStageTransitionGate(caseItem: CaseRecord, targetStage: Case
   return { allowed: true };
 }
 
-export function checkAgentAssignmentGate(caseItem: CaseRecord): GateCheckResult {
-  if (!caseItem.s2Cleared) {
-    return {
-      allowed: false,
-      requiredFlag: 'S2',
-      reason: 'Agent assignment locked: S2 payment must be cleared in the Ledger before assigning an agent.',
-    };
-  }
-  return { allowed: true };
-}
-
 export function computeCaseFinancialsFromLedger(caseItem: CaseRecord, entries: LedgerEntry[]) {
   const caseClientEntries = entries.filter(
     (e) => e.caseId === caseItem.id && e.ledgerType === 'client' && e.status !== 'void'
@@ -322,17 +311,6 @@ export function computeCaseFinancialsFromLedger(caseItem: CaseRecord, entries: L
   const s3 = calc('S3', caseItem.s3Fee ?? 0);
   const s4 = calc('S4', caseItem.s4Fee ?? 0);
   const delivery = calc('DELIVERY', caseItem.deliveryFee ?? 0);
-
-  const agentEntries = entries.filter(
-    (e) => e.caseId === caseItem.id && e.ledgerType === 'agent' && e.status !== 'void'
-  );
-  const agentRequested = agentEntries
-    .filter((e) => e.entryKind === 'request')
-    .reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
-  const agentDisbursed = agentEntries
-    .filter((e) => e.entryKind === 'disbursement' || e.entryKind === 'receipt')
-    .reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
-
   return {
     s1Fee: s1.fee,
     s1Paid: s1.paid,
@@ -351,8 +329,6 @@ export function computeCaseFinancialsFromLedger(caseItem: CaseRecord, entries: L
     deliveryCleared: delivery.cleared,
     totalDue: s1.fee + s2.fee + s3.fee + s4.fee + delivery.fee,
     totalPaid: s1.paid + s2.paid + s3.paid + s4.paid + delivery.paid,
-    agentRequested,
-    agentDisbursed,
   };
 }
 
@@ -394,7 +370,6 @@ export function defaultFilters(): CaseFilters {
     stage: 'all',
     subStage: 'all',
     clientId: 'all',
-    agentId: 'all',
     niceClass: '',
     city: '',
     journalNumber: '',

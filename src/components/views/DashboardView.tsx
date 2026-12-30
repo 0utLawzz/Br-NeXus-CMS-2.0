@@ -34,6 +34,7 @@ import {
   getPaymentSummaryStatus,
   getStageProgressPercent,
 } from '../../lib/workflow';
+import { BrandMark } from '../BrandMark';
 
 interface DashboardViewProps {
   cases: CaseRecord[];
@@ -64,9 +65,9 @@ export function DashboardView({
 }: DashboardViewProps) {
   if (cases.length === 0) {
     return (
-      <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-10 sm:p-14 text-center max-w-2xl mx-auto mt-10">
-        <div className="w-12 h-12 rounded-xl bg-[#351354]/10 dark:bg-[#FF6418]/15 text-[#351354] dark:text-[#FF6418] flex items-center justify-center mx-auto mb-4">
-          <Database className="w-6 h-6" />
+      <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-10 sm:p-14 text-center max-w-2xl mx-auto mt-10 shadow-sm animate-scale-in">
+        <div className="flex justify-center mb-5">
+          <BrandMark dark={false} size="lg" variant="banner" showWordmark showTagline={false} />
         </div>
         <h2 className="font-display text-2xl font-bold tracking-tight">
           Initialize Your Brandex Command Center
@@ -148,7 +149,7 @@ export function DashboardView({
     <div className="space-y-6">
       {/* Top KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] card-lift">
           <div className="text-xs font-medium text-[var(--ink-muted)]">Active Portfolio</div>
           <div className="font-display text-3xl font-bold mt-1.5 tabular-nums">{activeCases.length}</div>
           <div className="text-xs text-[var(--ink-muted)] mt-2 tabular-nums">
@@ -159,7 +160,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('cases')}
-          className="text-left p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:border-[#FF6418]/60 transition-colors cursor-pointer"
+          className="text-left p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:border-[#FF6418]/60 card-lift cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs font-medium text-[var(--ink-muted)]">
             <span>Payment-Gated Hold</span>
@@ -176,7 +177,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('ledger')}
-          className="text-left p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:border-[#351354]/40 transition-colors cursor-pointer"
+          className="text-left p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:border-[#351354]/40 card-lift cursor-pointer"
         >
           <div className="text-xs font-medium text-[var(--ink-muted)]">Client Collections</div>
           <div className="font-mono text-2xl font-bold mt-2 tabular-nums text-[#351354] dark:text-[#C5A568]">
@@ -187,7 +188,7 @@ export function DashboardView({
           </div>
         </button>
 
-        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+        <div className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] card-lift">
           <div className="text-xs font-medium text-[var(--ink-muted)]">Legal &amp; Journal Watch</div>
           <div className="flex items-baseline gap-4 mt-1.5">
             <div>
@@ -370,7 +371,9 @@ export function DashboardView({
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-1.5 rounded-full bg-[var(--line)] overflow-hidden">
                           <div
-                            className="h-full rounded-full"
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              c.stage !== 'stopped' && c.stage !== 'completed' ? 'progress-sheen' : ''
+                            }`}
                             style={{
                               width: `${prog}%`,
                               backgroundColor: c.stage === 'stopped' ? '#DC2626' : c.stage === 'completed' ? '#16A34A' : '#FF6418',

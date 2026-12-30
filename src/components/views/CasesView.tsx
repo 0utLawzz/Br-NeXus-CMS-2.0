@@ -11,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AgentRecord,
   CaseFilters,
   CaseRecord,
   ClientRecord,
@@ -35,7 +34,6 @@ import { exportCasesCsv } from '../../lib/exports';
 interface CasesViewProps {
   cases: CaseRecord[];
   clients: ClientRecord[];
-  agents: AgentRecord[];
   savedViews: SavedView[];
   profile: UserProfile;
   onOpenCase: (id: string) => void;
@@ -48,7 +46,6 @@ interface CasesViewProps {
 export function CasesView({
   cases,
   clients,
-  agents,
   savedViews,
   profile,
   onOpenCase,
@@ -70,13 +67,12 @@ export function CasesView({
     const q = filters.search.trim().toLowerCase();
     return cases.filter((c) => {
       if (q) {
-        const hay = `${c.caseRef} ${c.tmNumber || ''} ${c.markName} ${c.clientName || ''} ${c.agentName || ''} ${c.city || ''} ${c.journalNumber || ''}`.toLowerCase();
+        const hay = `${c.caseRef} ${c.tmNumber || ''} ${c.markName} ${c.clientName || ''} ${c.city || ''} ${c.journalNumber || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (filters.stage !== 'all' && c.stage !== filters.stage) return false;
       if (filters.subStage !== 'all' && c.subStage !== filters.subStage) return false;
       if (filters.clientId !== 'all' && c.clientId !== filters.clientId) return false;
-      if (filters.agentId !== 'all' && c.agentId !== filters.agentId) return false;
       if (filters.niceClass && c.niceClass !== filters.niceClass) return false;
       if (filters.city && (c.city || '').toLowerCase() !== filters.city.toLowerCase()) return false;
       if (filters.journalNumber && !(c.journalNumber || '').includes(filters.journalNumber.trim())) return false;
@@ -127,7 +123,7 @@ export function CasesView({
           <input
             value={filters.search}
             onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-            placeholder="Search ref, TM/CPR, mark, client, agent, journal..."
+            placeholder="Search ref, TM/CPR, mark, client, journal..."
             className="w-full bg-transparent text-sm focus:outline-none"
           />
           {filters.search && (
@@ -264,21 +260,6 @@ export function CasesView({
                 {clients.map((cl) => (
                   <option key={cl.id} value={cl.id}>
                     {cl.companyName || cl.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="text-[var(--ink-muted)]">Agent</span>
-              <select
-                value={filters.agentId}
-                onChange={(e) => setFilters({ ...filters, agentId: e.target.value })}
-                className="mt-1 w-full px-2.5 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)]"
-              >
-                <option value="all">All Agents</option>
-                {agents.map((ag) => (
-                  <option key={ag.id} value={ag.id}>
-                    {ag.name}
                   </option>
                 ))}
               </select>
@@ -429,7 +410,6 @@ export function CasesView({
                 <th className="text-left px-4 py-3 font-medium">Case Ref / TM</th>
                 <th className="text-left px-4 py-3 font-medium">Mark &amp; Class</th>
                 <th className="text-left px-4 py-3 font-medium">Client / City</th>
-                <th className="text-left px-4 py-3 font-medium">Agent</th>
                 <th className="text-left px-4 py-3 font-medium">Stage</th>
                 <th className="text-left px-4 py-3 font-medium w-36">Progress</th>
                 <th className="text-left px-4 py-3 font-medium">Statutory Due</th>
@@ -462,7 +442,6 @@ export function CasesView({
                       <div>{c.clientName || '—'}</div>
                       <div className="text-[11px] text-[var(--ink-muted)]">{c.city || '—'}</div>
                     </td>
-                    <td className="px-4 py-3 text-[var(--ink-muted)]">{c.agentName || 'Unassigned'}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="font-medium">{STAGE_SHORT_LABELS[c.stage]}</div>
                       <div className="text-[11px] text-[var(--ink-muted)]">{SUB_STAGE_LABELS[c.subStage] || c.subStage}</div>
@@ -502,7 +481,7 @@ export function CasesView({
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-[var(--ink-muted)]">
+                  <td colSpan={7} className="px-4 py-10 text-center text-[var(--ink-muted)]">
                     No cases match your current filters.
                   </td>
                 </tr>

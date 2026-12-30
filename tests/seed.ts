@@ -71,9 +71,8 @@ try {
   }
   const expected = {
     clients: 3,
-    agents: 2,
     cases: 8,
-    ledger: 10,
+    ledger: 8,
     oppositions: 2,
     journals: 2,
     documents: 2,

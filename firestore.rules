@@ -622,5 +622,24 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
       allow delete: if isVerified() && isValidId(notifId) && (existing().userId == request.auth.uid || isAdmin());
     }
+
+    match /casePlans/{caseId} {
+      allow get: if isStaff() && isValidId(caseId);
+      allow list: if isStaff();
+      allow create, update: if isCaseEditor()
+        && isValidId(caseId)
+        && request.resource.data.keys().hasAll(['caseId', 'caseRef', 'ownerId', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'caseId', 'caseRef', 'task', 'disposition', 'pendingWith', 'applicantType',
+          'nextAction', 'actionDate', 'followUpDate', 'legalDeadlineDate',
+          'checklist', 'ownerId', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.caseId == caseId
+        && isValidId(request.resource.data.ownerId)
+        && isStr(request.resource.data.updatedAt, 10, 60)
+        && isOptStr(request.resource.data, 'nextAction', 500)
+        && (!('checklist' in request.resource.data) || request.resource.data.checklist is map);
+      allow delete: if isAdmin() && isValidId(caseId);
+    }
   }
 }

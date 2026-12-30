@@ -31,7 +31,7 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
         <div className="absolute inset-0 bg-gradient-to-t from-[#20132E] via-[#20132E]/75 to-[#351354]/60" />
 
         <div className="relative z-10 flex items-center justify-between gap-4">
-          <BrandMark dark size="lg" showWordmark showTagline />
+          <BrandMark dark size="lg" variant="banner" showWordmark showTagline />
           <button
             type="button"
             onClick={onToggleTheme}
@@ -51,7 +51,7 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
           </h1>
           <p className="mt-4 text-[15px] leading-relaxed text-white/80 max-w-lg">
             End-to-end trademark and copyright case management engineered with ledger-enforced
-            stage transitions, separated client and agent accounting, opposition proceedings, and
+            stage transitions, client ledger accounting, opposition proceedings, and
             executive A4 reporting.
           </p>
 

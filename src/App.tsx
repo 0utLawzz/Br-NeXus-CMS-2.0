@@ -19,11 +19,13 @@ import {
   Scale,
   Settings,
   Sun,
-  UserCheck,
   Users,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
+import { isSfxEnabled, playSfx, setSfxEnabled } from './lib/sfx';
 import { auth, googleProvider, testFirestoreConnection } from './lib/firebase';
 import {
   DEFAULT_SETTINGS,
@@ -59,7 +61,6 @@ const NAV_GROUPS: Array<{
       { key: 'dashboard', label: 'Command Center', icon: LayoutDashboard },
       { key: 'cases', label: 'Case Register', icon: Briefcase },
       { key: 'clients', label: 'Clients', icon: Users },
-      { key: 'agents', label: 'Agents', icon: UserCheck },
     ],
   },
   {
@@ -87,7 +88,6 @@ const MODULE_TITLES: Record<ModuleKey, string> = {
   dashboard: 'Command Center',
   cases: 'Case Management Register',
   clients: 'Client Accounts',
-  agents: 'Agents & Accounting',
   ledger: 'Financial Ledger & Gates',
   journals: 'Journal Monitoring',
   oppositions: 'Opposition Proceedings',
@@ -102,7 +102,6 @@ const MODULE_TITLES: Record<ModuleKey, string> = {
 const EMPTY_PORTFOLIO: PortfolioSnapshot = {
   cases: [],
   clients: [],
-  agents: [],
   ledger: [],
   oppositions: [],
   journals: [],
@@ -122,6 +121,7 @@ function AppShell() {
       return false;
     }
   });
+  const [sfxOn, setSfxOn] = useState<boolean>(() => isSfxEnabled());
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -161,6 +161,8 @@ function AppShell() {
         // keep original message
       }
     }
+    if (tone === 'err') playSfx('error');
+    else playSfx('success');
     setToast({ msg: displayMsg, tone });
     window.setTimeout(() => setToast((cur) => (cur?.msg === displayMsg ? null : cur)), 5000);
   }, []);
@@ -278,8 +280,8 @@ function AppShell() {
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-[#20132E] text-white">
-      <div className={`px-4 py-4 border-b border-white/10 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
-        <BrandMark dark size="sm" showWordmark={!sidebarCollapsed} showTagline={false} />
+      <div className={`px-4 py-4 border-b border-white/10 flex items-center gap-2 ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
+        <BrandMark dark size="sm" variant={sidebarCollapsed ? 'compact' : 'banner'} showWordmark={!sidebarCollapsed} showTagline={false} />
         <button
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
@@ -307,6 +309,7 @@ function AppShell() {
                     key={item.key}
                     type="button"
                     onClick={() => {
+                      if (activeModule !== item.key) playSfx('click');
                       setActiveModule(item.key);
                       setMobileMenuOpen(false);
                     }}
@@ -414,7 +417,24 @@ function AppShell() {
             </button>
             <button
               type="button"
-              onClick={() => setDark((d) => !d)}
+              onClick={() => {
+                const next = !sfxOn;
+                setSfxOn(next);
+                setSfxEnabled(next);
+                if (next) playSfx('toggle');
+              }}
+              className="p-2 rounded-lg border border-[var(--line)] hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)] transition-colors cursor-pointer"
+              title={sfxOn ? 'Mute UI sound effects' : 'Enable UI sound effects'}
+              aria-label="Toggle sound effects"
+            >
+              {sfxOn ? <Volume2 className="w-4 h-4 text-[#FF6418]" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playSfx('toggle');
+                setDark((d) => !d);
+              }}
               className="p-2 rounded-lg border border-[var(--line)] hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)] transition-colors cursor-pointer"
               title="Toggle light/dark mode"
             >
@@ -423,8 +443,11 @@ function AppShell() {
             {['admin', 'manager', 'associate'].includes(profile.role) && (
               <button
                 type="button"
-                onClick={() => setShowNewCase(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => {
+                  playSfx('click');
+                  setShowNewCase(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FF6418] hover:bg-[#e55612] active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer shadow-xs"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New Application
@@ -434,7 +457,7 @@ function AppShell() {
         </header>
 
         {/* Active Module Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
+        <main key={activeModule} className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto animate-fade-up">
           {activeModule === 'dashboard' && (
             <DashboardView
               cases={portfolio.cases}
@@ -455,7 +478,6 @@ function AppShell() {
             <CasesView
               cases={portfolio.cases}
               clients={portfolio.clients}
-              agents={portfolio.agents}
               savedViews={portfolio.savedViews}
               profile={profile}
               onOpenCase={setSelectedCaseId}
@@ -466,11 +488,9 @@ function AppShell() {
             />
           )}
 
-          {(activeModule === 'clients' || activeModule === 'agents') && (
+          {activeModule === 'clients' && (
             <PartiesView
-              mode={activeModule}
               clients={portfolio.clients}
-              agents={portfolio.agents}
               cases={portfolio.cases}
               ledger={portfolio.ledger}
               settings={portfolio.settings}
@@ -538,7 +558,6 @@ function AppShell() {
       {selectedCase && !printCase && (
         <CaseWorkbench
           caseItem={selectedCase}
-          agents={portfolio.agents}
           ledger={portfolio.ledger}
           oppositions={portfolio.oppositions}
           documents={portfolio.documents}
@@ -569,6 +588,7 @@ function AppShell() {
       {showNewCase && (
         <NewCaseModal
           clients={portfolio.clients}
+          existingCases={portfolio.cases}
           settings={portfolio.settings}
           profile={profile}
           nextRefSuggestion={nextRefSuggestion}
@@ -585,7 +605,7 @@ function AppShell() {
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`no-print fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-lg shadow-lg border text-xs font-medium flex items-center gap-3 ${
+          className={`no-print fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-xl border text-xs font-medium flex items-center gap-3 animate-toast-pop ${
             toast.tone === 'err'
               ? 'bg-red-600 text-white border-red-700'
               : 'bg-[#20132E] text-white border-[#C5A568]/40'

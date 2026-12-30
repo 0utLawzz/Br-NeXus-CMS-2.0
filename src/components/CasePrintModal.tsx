@@ -37,15 +37,20 @@ export function CasePrintModal({
 }: CasePrintModalProps) {
   const caseLedger = ledger.filter((l) => l.caseId === caseItem.id);
   const clientEntries = caseLedger.filter((l) => l.ledgerType === 'client');
-  const agentEntries = caseLedger.filter((l) => l.ledgerType === 'agent');
   const caseOpps = oppositions.filter((o) => o.caseId === caseItem.id);
   const caseDocs = documents.filter((d) => d.caseId === caseItem.id);
+  const artworkDoc = caseDocs.find(
+    (d) =>
+      d.contentDataUrl &&
+      d.contentDataUrl.startsWith('data:image/') &&
+      (d.category === 'Mark Artwork / Logo' || /logo|artwork|mark|design/i.test(d.fileName))
+  );
   const caseLogs = auditLogs.filter((a) => a.caseId === caseItem.id).slice(0, 12);
   const progress = getStageProgressPercent(caseItem);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-8 flex justify-center items-start">
-      <div className="print-sheet bg-white text-[#1B1126] w-full max-w-[210mm] rounded-xl shadow-2xl border border-[#E0DAE8] overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-8 flex justify-center items-start animate-fade-in">
+      <div className="print-sheet bg-white text-[#1B1126] w-full max-w-[210mm] rounded-xl shadow-2xl border border-[#E0DAE8] overflow-hidden animate-scale-in">
         {/* Toolbar hidden in print */}
         <div className="no-print flex items-center justify-between gap-4 px-6 py-4 bg-[#20132E] text-white">
           <div>
@@ -77,7 +82,7 @@ export function CasePrintModal({
         {/* PAGE 1 */}
         <div className="p-8 sm:p-10 space-y-6">
           <div className="flex items-start justify-between gap-6 pb-5 border-b-2 border-[#351354]">
-            <BrandMark dark={false} size="lg" showWordmark showTagline />
+            <BrandMark dark={false} size="lg" variant="banner" showWordmark showTagline />
             <div className="text-right">
               <div className="font-mono text-lg font-bold text-[#351354]">{caseItem.caseRef}</div>
               <div className="text-xs text-[#5C4F6B]">
@@ -90,13 +95,24 @@ export function CasePrintModal({
           </div>
 
           <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2">
-              <div className="text-[11px] font-medium text-[#5C4F6B]">Mark / Matter Title</div>
-              <h1 className="font-display text-2xl font-bold text-[#1B1126] mt-0.5">
-                {caseItem.markName}
-              </h1>
-              <div className="text-xs text-[#5C4F6B] mt-1">
-                {caseItem.markType || 'Word'} Mark · {caseItem.jurisdiction || 'Pakistan IPO'} · {caseItem.city || '—'}
+            <div className="col-span-2 flex items-start gap-4">
+              {artworkDoc?.contentDataUrl && (
+                <div className="w-20 h-20 rounded-lg border border-[#E0DAE8] bg-white p-1.5 flex items-center justify-center shrink-0">
+                  <img
+                    src={artworkDoc.contentDataUrl}
+                    alt={caseItem.markName}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                </div>
+              )}
+              <div>
+                <div className="text-[11px] font-medium text-[#5C4F6B]">Mark / Matter Title</div>
+                <h1 className="font-display text-2xl font-bold text-[#1B1126] mt-0.5">
+                  {caseItem.markName}
+                </h1>
+                <div className="text-xs text-[#5C4F6B] mt-1">
+                  {caseItem.markType || 'Word'} Mark · {caseItem.jurisdiction || 'Pakistan IPO'} · {caseItem.city || '—'}
+                </div>
               </div>
             </div>
             <div className="bg-[#F5F4F8] rounded-lg p-3.5 border border-[#E0DAE8]">
@@ -118,9 +134,9 @@ export function CasePrintModal({
               <div className="font-mono text-[11px] text-[#5C4F6B]">{caseItem.clientCode || ''}</div>
             </div>
             <div>
-              <div className="text-[#5C4F6B]">Assigned Agent</div>
-              <div className="font-semibold text-[#1B1126] mt-0.5">{caseItem.agentName || 'Unassigned'}</div>
-              <div className="text-[11px] text-[#5C4F6B]">{caseItem.s2Cleared ? 'S2 Gate Cleared' : 'S2 Gate Pending'}</div>
+              <div className="text-[#5C4F6B]">Gate Status</div>
+              <div className="font-semibold text-[#1B1126] mt-0.5">{caseItem.s2Cleared ? 'S2 Gate Cleared' : 'S2 Gate Pending'}</div>
+              <div className="text-[11px] text-[#5C4F6B]">{caseItem.s1Cleared ? 'S1 Cleared' : 'S1 Pending'}</div>
             </div>
             <div>
               <div className="text-[#5C4F6B]">Filing Date</div>
@@ -155,7 +171,7 @@ export function CasePrintModal({
               <tbody>
                 {[
                   { label: 'S1 — Stage 1 → Stage 2', fee: caseItem.s1Fee, paid: caseItem.s1Paid, ok: caseItem.s1Cleared },
-                  { label: 'S2 — Agent Assign & Stage 2 → Stage 3', fee: caseItem.s2Fee, paid: caseItem.s2Paid, ok: caseItem.s2Cleared },
+                  { label: 'S2 — Stage 2 → Stage 3', fee: caseItem.s2Fee, paid: caseItem.s2Paid, ok: caseItem.s2Cleared },
                   { label: 'S3 — Stage 3 → Stage 4', fee: caseItem.s3Fee, paid: caseItem.s3Paid, ok: caseItem.s3Cleared },
                   { label: 'S4 — Registration Clearance', fee: caseItem.s4Fee, paid: caseItem.s4Paid, ok: caseItem.s4Cleared },
                   { label: 'Delivery — Dispatch & Courier', fee: caseItem.deliveryFee, paid: caseItem.deliveryPaid, ok: caseItem.deliveryCleared },
@@ -204,58 +220,32 @@ export function CasePrintModal({
             <div className="text-xs text-[#5C4F6B]">Page 2 of 2</div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <div>
-              <h4 className="font-display text-xs font-bold text-[#351354] mb-2">Client Ledger ({clientEntries.length})</h4>
-              {clientEntries.length === 0 ? (
-                <p className="text-xs text-[#5C4F6B]">No client ledger entries recorded.</p>
-              ) : (
-                <table className="w-full text-[11px] border-collapse border border-[#E0DAE8]">
-                  <thead>
-                    <tr className="bg-[#F5F4F8] text-[#5C4F6B]">
-                      <th className="text-left p-1.5 border border-[#E0DAE8]">Date</th>
-                      <th className="text-left p-1.5 border border-[#E0DAE8]">Item</th>
-                      <th className="text-right p-1.5 border border-[#E0DAE8]">Amount</th>
+          <div>
+            <h4 className="font-display text-xs font-bold text-[#351354] mb-2">Client Ledger ({clientEntries.length})</h4>
+            {clientEntries.length === 0 ? (
+              <p className="text-xs text-[#5C4F6B]">No client ledger entries recorded.</p>
+            ) : (
+              <table className="w-full text-[11px] border-collapse border border-[#E0DAE8]">
+                <thead>
+                  <tr className="bg-[#F5F4F8] text-[#5C4F6B]">
+                    <th className="text-left p-1.5 border border-[#E0DAE8]">Date</th>
+                    <th className="text-left p-1.5 border border-[#E0DAE8]">Item</th>
+                    <th className="text-left p-1.5 border border-[#E0DAE8]">Receipt</th>
+                    <th className="text-right p-1.5 border border-[#E0DAE8]">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clientEntries.map((e) => (
+                    <tr key={e.id}>
+                      <td className="p-1.5 border border-[#E0DAE8] font-mono">{formatShortDate(e.entryDate || e.createdAt)}</td>
+                      <td className="p-1.5 border border-[#E0DAE8]">{e.category} · {e.entryKind}</td>
+                      <td className="p-1.5 border border-[#E0DAE8] font-mono">{e.receiptNumber || '—'}</td>
+                      <td className="p-1.5 border border-[#E0DAE8] text-right font-mono">{formatCurrency(e.amount, settings.currency)}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {clientEntries.map((e) => (
-                      <tr key={e.id}>
-                        <td className="p-1.5 border border-[#E0DAE8] font-mono">{formatShortDate(e.entryDate || e.createdAt)}</td>
-                        <td className="p-1.5 border border-[#E0DAE8]">{e.category} · {e.entryKind}</td>
-                        <td className="p-1.5 border border-[#E0DAE8] text-right font-mono">{formatCurrency(e.amount, settings.currency)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div>
-              <h4 className="font-display text-xs font-bold text-[#351354] mb-2">Agent Ledger ({agentEntries.length})</h4>
-              {agentEntries.length === 0 ? (
-                <p className="text-xs text-[#5C4F6B]">No agent ledger entries recorded.</p>
-              ) : (
-                <table className="w-full text-[11px] border-collapse border border-[#E0DAE8]">
-                  <thead>
-                    <tr className="bg-[#F5F4F8] text-[#5C4F6B]">
-                      <th className="text-left p-1.5 border border-[#E0DAE8]">Date</th>
-                      <th className="text-left p-1.5 border border-[#E0DAE8]">Item</th>
-                      <th className="text-right p-1.5 border border-[#E0DAE8]">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {agentEntries.map((e) => (
-                      <tr key={e.id}>
-                        <td className="p-1.5 border border-[#E0DAE8] font-mono">{formatShortDate(e.entryDate || e.createdAt)}</td>
-                        <td className="p-1.5 border border-[#E0DAE8]">{e.category} · {e.entryKind}</td>
-                        <td className="p-1.5 border border-[#E0DAE8] text-right font-mono">{formatCurrency(e.amount, settings.currency)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
 
           {/* Oppositions & Documents */}

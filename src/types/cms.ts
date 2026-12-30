@@ -22,15 +22,13 @@ export type CaseSubStage =
 export type MarkType = 'Word' | 'Device' | 'Combined' | 'Copyright';
 export type CasePriority = 'Normal' | 'High' | 'Urgent';
 
-export type LedgerType = 'client' | 'agent';
+export type LedgerType = 'client';
 export type LedgerCategory =
   | 'S1'
   | 'S2'
   | 'S3'
   | 'S4'
   | 'DELIVERY'
-  | 'AGENT_FEE'
-  | 'AGENT_EXPENSE'
   | 'OTHER';
 export type LedgerEntryKind = 'request' | 'receipt' | 'disbursement' | 'adjustment';
 export type LedgerStatus = 'pending' | 'partial' | 'cleared' | 'void';
@@ -70,22 +68,6 @@ export interface ClientRecord {
   city?: string;
   country?: string;
   address?: string;
-  notes?: string;
-  ownerId: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AgentRecord {
-  id: string;
-  agentCode: string;
-  name: string;
-  firmName?: string;
-  email?: string;
-  phone?: string;
-  city?: string;
-  specialty?: string;
-  active: boolean;
   notes?: string;
   ownerId: string;
   createdAt: string;
@@ -251,7 +233,6 @@ export interface CaseFilters {
   stage: string;
   subStage: string;
   clientId: string;
-  agentId: string;
   niceClass: string;
   city: string;
   journalNumber: string;
@@ -307,7 +288,6 @@ export type ModuleKey =
   | 'dashboard'
   | 'cases'
   | 'clients'
-  | 'agents'
   | 'ledger'
   | 'journals'
   | 'oppositions'

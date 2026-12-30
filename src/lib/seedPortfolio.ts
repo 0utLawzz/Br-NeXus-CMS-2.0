@@ -60,38 +60,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
     queue(doc(db, 'clients', id), { ...cl, ownerId: profile.uid, createdAt: ts, updatedAt: ts });
   });
 
-  // 2 Agents
-  const agents = [
-    {
-      id: 'AGT-SAMPLE-01',
-      agentCode: 'AG-01',
-      name: 'Adv. Bilal Siddiqui',
-      firmName: 'Siddiqui IP Chambers',
-      email: 'bilal@siddiqui-ip.example',
-      phone: '+92 301 8892301',
-      city: 'Karachi',
-      specialty: 'Opposition Hearings & Class 5',
-      active: true,
-      notes: 'Primary hearing counsel at Karachi Trade Marks Registry.',
-    },
-    {
-      id: 'AGT-SAMPLE-02',
-      agentCode: 'AG-02',
-      name: 'Adv. Ayesha Rehman',
-      firmName: 'Rehman Legal Associates',
-      email: 'ayesha@rehmanlegal.example',
-      phone: '+92 345 1124489',
-      city: 'Lahore',
-      specialty: 'Registry Filings & Certificates',
-      active: true,
-      notes: 'Handles Lahore branch follow-ups and CER dispatch.',
-    },
-  ];
-
-  agents.forEach(({id, ...ag}) => {
-    queue(doc(db, 'agents', id), { ...ag, ownerId: profile.uid, createdAt: ts, updatedAt: ts });
-  });
-
   // 8 Representative Cases spanning every stage, gate state, hearing, opposition, completed, stopped
   const sampleCases: Array<Omit<CaseRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> & { id: string }> = [
     {
@@ -106,8 +74,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-01',
       clientName: 'Al-Noor Botanicals Pvt. Ltd.',
       clientCode: 'CL-101',
-      agentId: '',
-      agentName: '',
       stage: 'stage_1',
       subStage: 'acknowledgement',
       priority: 'High',
@@ -147,8 +113,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-01',
       clientName: 'Al-Noor Botanicals Pvt. Ltd.',
       clientCode: 'CL-101',
-      agentId: 'AGT-SAMPLE-02',
-      agentName: 'Adv. Ayesha Rehman',
       stage: 'stage_2',
       subStage: 'hearing',
       priority: 'Urgent',
@@ -188,8 +152,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-02',
       clientName: 'Crescent MedTech Systems',
       clientCode: 'CL-102',
-      agentId: 'AGT-SAMPLE-01',
-      agentName: 'Adv. Bilal Siddiqui',
       stage: 'stage_3',
       subStage: 'published',
       priority: 'Urgent',
@@ -232,8 +194,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-02',
       clientName: 'Crescent MedTech Systems',
       clientCode: 'CL-102',
-      agentId: 'AGT-SAMPLE-01',
-      agentName: 'Adv. Bilal Siddiqui',
       stage: 'stage_4',
       subStage: 'certificate_dispatched',
       priority: 'Normal',
@@ -281,8 +241,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-03',
       clientName: 'Indus Roasters & Co.',
       clientCode: 'CL-103',
-      agentId: 'AGT-SAMPLE-02',
-      agentName: 'Adv. Ayesha Rehman',
       stage: 'completed',
       subStage: 'completed',
       priority: 'Normal',
@@ -326,8 +284,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-03',
       clientName: 'Indus Roasters & Co.',
       clientCode: 'CL-103',
-      agentId: '',
-      agentName: '',
       stage: 'stage_2',
       subStage: 'accepted',
       priority: 'Normal',
@@ -353,7 +309,7 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       recFee: 0,
       caseOpeningFee: 0,
       deliveryConfirmed: false,
-      notes: 'Direct acceptance path. Agent assignment and Stage 3 await S2 clearance.',
+      notes: 'Direct acceptance path. Stage 3 awaits S2 clearance.',
     },
     {
       id: 'CASE-SAMPLE-07',
@@ -367,8 +323,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-03',
       clientName: 'Indus Roasters & Co.',
       clientCode: 'CL-103',
-      agentId: '',
-      agentName: '',
       stage: 'stopped',
       subStage: 'stopped',
       priority: 'Normal',
@@ -409,8 +363,6 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
       clientId: 'CLI-SAMPLE-01',
       clientName: 'Al-Noor Botanicals Pvt. Ltd.',
       clientCode: 'CL-101',
-      agentId: 'AGT-SAMPLE-02',
-      agentName: 'Adv. Ayesha Rehman',
       stage: 'stage_3',
       subStage: 'demand_note_submitted',
       priority: 'High',
@@ -455,15 +407,13 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
     });
   });
 
-  // Ledger entries (strictly separated client & agent)
+  // Ledger entries (client ledger source of truth)
   const sampleLedger: Array<Omit<LedgerEntry, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>> = [
     { caseId: 'CASE-SAMPLE-01', caseRef: 'BX-2026-0101', ledgerType: 'client', category: 'S1', entryKind: 'request', amount: 18000, status: 'pending', partyId: 'CLI-SAMPLE-01', partyName: 'Al-Noor Botanicals Pvt. Ltd.', referenceNote: 'Initial Stage 1 filing invoice', recordedBy: profile.displayName, entryDate: addDays(-22) },
     { caseId: 'CASE-SAMPLE-02', caseRef: 'BX-2026-0102', ledgerType: 'client', category: 'S1', entryKind: 'receipt', amount: 18000, status: 'cleared', receiptNumber: 'RCT-26041', paymentMethod: 'Bank Transfer', partyId: 'CLI-SAMPLE-01', partyName: 'Al-Noor Botanicals Pvt. Ltd.', referenceNote: 'S1 cleared via HBL', recordedBy: profile.displayName, entryDate: addDays(-60) },
-    { caseId: 'CASE-SAMPLE-02', caseRef: 'BX-2026-0102', ledgerType: 'client', category: 'S2', entryKind: 'receipt', amount: 22000, status: 'cleared', receiptNumber: 'RCT-26058', paymentMethod: 'Bank Transfer', partyId: 'CLI-SAMPLE-01', partyName: 'Al-Noor Botanicals Pvt. Ltd.', referenceNote: 'S2 cleared before agent assignment', recordedBy: profile.displayName, entryDate: addDays(-44) },
-    { caseId: 'CASE-SAMPLE-02', caseRef: 'BX-2026-0102', ledgerType: 'agent', category: 'AGENT_FEE', entryKind: 'disbursement', amount: 8500, status: 'cleared', receiptNumber: 'AGP-1102', paymentMethod: 'IBFT', partyId: 'AGT-SAMPLE-02', partyName: 'Adv. Ayesha Rehman', referenceNote: 'Hearing appearance retainer', recordedBy: profile.displayName, entryDate: addDays(-20) },
+    { caseId: 'CASE-SAMPLE-02', caseRef: 'BX-2026-0102', ledgerType: 'client', category: 'S2', entryKind: 'receipt', amount: 22000, status: 'cleared', receiptNumber: 'RCT-26058', paymentMethod: 'Bank Transfer', partyId: 'CLI-SAMPLE-01', partyName: 'Al-Noor Botanicals Pvt. Ltd.', referenceNote: 'S2 cleared for Stage 2 processing', recordedBy: profile.displayName, entryDate: addDays(-44) },
     { caseId: 'CASE-SAMPLE-03', caseRef: 'BX-2026-0103', ledgerType: 'client', category: 'S3', entryKind: 'request', amount: 30000, status: 'partial', partyId: 'CLI-SAMPLE-02', partyName: 'Crescent MedTech Systems', referenceNote: 'Stage 3 publication & DN fee', recordedBy: profile.displayName, entryDate: addDays(-26) },
     { caseId: 'CASE-SAMPLE-03', caseRef: 'BX-2026-0103', ledgerType: 'client', category: 'S3', entryKind: 'receipt', amount: 15000, status: 'partial', receiptNumber: 'RCT-26079', paymentMethod: 'Online Transfer', partyId: 'CLI-SAMPLE-02', partyName: 'Crescent MedTech Systems', referenceNote: '50% advance received', recordedBy: profile.displayName, entryDate: addDays(-12) },
-    { caseId: 'CASE-SAMPLE-03', caseRef: 'BX-2026-0103', ledgerType: 'agent', category: 'AGENT_FEE', entryKind: 'request', amount: 12000, status: 'pending', partyId: 'AGT-SAMPLE-01', partyName: 'Adv. Bilal Siddiqui', referenceNote: 'Opposition counter-statement drafting fee', recordedBy: profile.displayName, entryDate: addDays(-10) },
     { caseId: 'CASE-SAMPLE-04', caseRef: 'BX-2026-0104', ledgerType: 'client', category: 'S4', entryKind: 'receipt', amount: 25000, status: 'cleared', receiptNumber: 'RCT-26101', paymentMethod: 'Cheque', partyId: 'CLI-SAMPLE-02', partyName: 'Crescent MedTech Systems', referenceNote: 'Stage 4 registration clearance', recordedBy: profile.displayName, entryDate: addDays(-20) },
     { caseId: 'CASE-SAMPLE-04', caseRef: 'BX-2026-0104', ledgerType: 'client', category: 'DELIVERY', entryKind: 'receipt', amount: 2500, status: 'cleared', receiptNumber: 'RCT-26102', paymentMethod: 'Bank Transfer', partyId: 'CLI-SAMPLE-02', partyName: 'Crescent MedTech Systems', referenceNote: 'Courier dispatch charge cleared', recordedBy: profile.displayName, entryDate: addDays(-15) },
     { caseId: 'CASE-SAMPLE-08', caseRef: 'BX-2026-0108', ledgerType: 'client', category: 'S3', entryKind: 'receipt', amount: 30000, status: 'cleared', receiptNumber: 'RCT-26112', paymentMethod: 'Bank Transfer', partyId: 'CLI-SAMPLE-01', partyName: 'Al-Noor Botanicals Pvt. Ltd.', referenceNote: 'Demand note settled in full', recordedBy: profile.displayName, entryDate: addDays(-18) },
@@ -588,7 +538,7 @@ export async function seedPortfolio(db: Firestore, profile: Pick<UserProfile, 'u
   queue(doc(db, 'auditLogs', 'AUD-SAMPLE-INIT'), {
     module: 'settings',
     action: 'PORTFOLIO_INITIALIZED',
-    summary: 'Loaded isolated Brandex Nexus CMS 2.0 sample portfolio (8 cases, 3 clients, 2 agents, separated ledgers).',
+    summary: 'Loaded isolated Brandex Nexus CMS 2.0 sample portfolio (8 cases, 3 clients, client ledger).',
     actorUid: profile.uid, actorName: profile.displayName, actorEmail: profile.email,
     createdAt: ts,
   });
