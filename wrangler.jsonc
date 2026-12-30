@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "brandex-nexus-cms",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "DOCS_BUCKET",
+      "bucket_name": "brandex-nexus-private-docs"
+    }
+  ],
+  "vars": {
+    "ADMIN_EMAIL": "net2outlawzz@gmail.com",
+    "ALLOWED_VIEWER_EMAILS": "brandex004@gmail.com,brandex786@gmail.com",
+    "ALLOWED_ORIGINS": "http://localhost:3000,https://brandex-nexus-cms.workers.dev"
+  }
+  // Secrets (set via `wrangler secret put <NAME>` — NEVER commit to Git):
+  // - DATABASE_URL         (Neon PostgreSQL pooled connection string)
+  // - GOOGLE_CLIENT_ID     (OAuth 2.0 Web Client ID for Google ID-token audience check)
+  // - SESSION_SECRET       (optional 32+ byte random string if minting worker session tokens)
+}
