@@ -1,19 +1,111 @@
-import { useState } from 'react';
-import { ArrowRight, ShieldCheck, Sun, Moon, Scale, FileCheck2, Landmark } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ShieldCheck, Sun, Moon, Scale, FileCheck2, Landmark, Loader2 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 
 const HERO_IMG = '/src/assets/images/brandex_signin_hero_1798568123316.jpg';
 
+interface GoogleAccountsId {
+  initialize(config: {
+    client_id: string;
+    callback: (response: { credential?: string }) => void;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+  }): void;
+  renderButton(
+    parent: HTMLElement,
+    options: {
+      theme?: 'outline' | 'filled_blue' | 'filled_black';
+      size?: 'large' | 'medium' | 'small';
+      text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+      shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+      width?: number;
+      logo_alignment?: 'left' | 'center';
+    }
+  ): void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: GoogleAccountsId;
+      };
+    };
+  }
+}
+
 interface LoginViewProps {
-  onSignIn: () => Promise<void>;
+  googleClientId: string;
+  configLoading: boolean;
+  onGoogleCredential: (idToken: string) => Promise<void>;
   loading: boolean;
   error: string | null;
   dark: boolean;
   onToggleTheme: () => void;
 }
 
-export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: LoginViewProps) {
+export function LoginView({
+  googleClientId,
+  configLoading,
+  onGoogleCredential,
+  loading,
+  error,
+  dark,
+  onToggleTheme,
+}: LoginViewProps) {
   const [imgErr, setImgErr] = useState(false);
+  const [scriptReady, setScriptReady] = useState(() => Boolean(window.google?.accounts?.id));
+  const [scriptError, setScriptError] = useState<string | null>(null);
+  const btnContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (window.google?.accounts?.id) {
+      setScriptReady(true);
+      return;
+    }
+    const existing = document.getElementById('google-gsi-client') as HTMLScriptElement | null;
+    if (existing) {
+      const onLoad = () => setScriptReady(true);
+      existing.addEventListener('load', onLoad);
+      return () => existing.removeEventListener('load', onLoad);
+    }
+    const script = document.createElement('script');
+    script.id = 'google-gsi-client';
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => setScriptReady(true);
+    script.onerror = () =>
+      setScriptError('Could not load Google Sign-In script. Check network or browser blockers.');
+    document.head.appendChild(script);
+  }, []);
+
+  useEffect(() => {
+    if (!scriptReady || !googleClientId || !btnContainerRef.current || !window.google?.accounts?.id) {
+      return;
+    }
+    btnContainerRef.current.innerHTML = '';
+    window.google.accounts.id.initialize({
+      client_id: googleClientId,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      callback: (response) => {
+        if (response.credential) {
+          void onGoogleCredential(response.credential);
+        }
+      },
+    });
+    window.google.accounts.id.renderButton(btnContainerRef.current, {
+      theme: dark ? 'filled_black' : 'filled_blue',
+      size: 'large',
+      text: 'continue_with',
+      shape: 'rectangular',
+      width: 320,
+      logo_alignment: 'left',
+    });
+  }, [scriptReady, googleClientId, dark, onGoogleCredential]);
+
+  const combinedError = error || scriptError;
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[var(--canvas)] text-[var(--ink)]">
@@ -82,7 +174,7 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
 
         <div className="relative z-10 text-xs text-white/60 flex items-center justify-between gap-4">
           <span>BRANDEX NEXUS CMS 2.0</span>
-          <span>Isolated Development Environment</span>
+          <span>Secure Workspace</span>
         </div>
       </div>
 
@@ -98,28 +190,43 @@ export function LoginView({ onSignIn, loading, error, dark, onToggleTheme }: Log
             </p>
           </div>
 
-          {error && (
+          {combinedError && (
             <div className="mb-5 p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
-              {error}
+              {combinedError}
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onSignIn}
-            disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-3 px-5 py-3.5 rounded-lg bg-[#351354] hover:bg-[#44196b] dark:bg-[#FF6418] dark:hover:bg-[#e55612] text-white font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
-          >
-            <span>{loading ? 'Connecting to workspace...' : 'Continue with Google'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          {configLoading || loading ? (
+            <div className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-lg bg-[#351354] dark:bg-[#FF6418] text-white font-semibold text-sm">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{loading ? 'Verifying Google account...' : 'Initializing sign-in...'}</span>
+            </div>
+          ) : googleClientId ? (
+            <div className="space-y-3">
+              <div ref={btnContainerRef} className="min-h-[44px] flex items-center justify-center" />
+              {!scriptReady && !scriptError && (
+                <div className="text-center text-xs text-[var(--ink-muted)]">
+                  Loading Google Sign-In...
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+              <div className="font-semibold">Google Sign-In configuration pending</div>
+              <p className="leading-relaxed">
+                Set <code className="font-mono">GOOGLE_CLIENT_ID</code> in Vercel environment variables
+                with <code className="font-mono">https://br-nexus-cms.vercel.app</code> registered as an authorized
+                JavaScript origin, then redeploy.
+              </p>
+            </div>
+          )}
 
           <div className="mt-8 pt-6 border-t border-[var(--line)] space-y-3 text-xs text-[var(--ink-muted)]">
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#C5A568] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Protected by role-based access control and zero-trust database rules. No REC or
-                case opening charges are applied.
+                Protected by server-verified Google sign-in, role-based access control, and PostgreSQL
+                transaction constraints. No REC or case opening charges are applied.
               </p>
             </div>
             <p className="text-[11px] opacity-80">

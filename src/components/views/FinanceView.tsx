@@ -90,7 +90,7 @@ export function FinanceView({
         ledger,
         profile
       );
-      if (canUpload && (receiptUpload.contentDataUrl || receiptUpload.externalUrl)) {
+      if (canUpload && (receiptUpload.rawFile || receiptUpload.externalUrl)) {
         await createDocumentRecord(
           {
             caseItem: target,
@@ -100,8 +100,8 @@ export function FinanceView({
             fileName: receiptUpload.fileName || `${target.caseRef}-${category}-receipt`,
             mimeType: receiptUpload.mimeType,
             fileSize: receiptUpload.fileSize,
+            rawFile: receiptUpload.rawFile,
             externalUrl: receiptUpload.externalUrl,
-            contentDataUrl: receiptUpload.contentDataUrl,
             notes: `Ledger ${category} ${kind} (${receiptNumber || 'no ref'}).`,
           },
           profile

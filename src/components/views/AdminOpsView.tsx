@@ -39,7 +39,7 @@ import {
   saveSystemSettings,
   updateUserRole,
 } from '../../lib/cmsService';
-import { AUTHORIZED_VIEWER_EMAILS } from '../../lib/firebase';
+import { AUTHORIZED_VIEWER_EMAILS } from '../../lib/authConfig';
 
 interface AdminOpsViewProps {
   mode: 'notifications' | 'reports' | 'audit' | 'settings';

@@ -30,12 +30,16 @@ import {
 } from '../../lib/cmsService';
 import { normalizeTmDigits, parseCsv, parseFlexibleDate } from '../../lib/brandexUtils';
 import {
+  AuthenticatedDocThumb,
   DocumentPreviewModal,
   EMPTY_UPLOAD,
   FileUploadField,
   PendingUploadValue,
+  isStoredPdf,
+  isStoredRasterImage,
+  triggerAuthenticatedDownload,
 } from '../FileUploadField';
-import { DOC_CATEGORIES, formatBytes, isImageDataUrl } from '../../lib/uploadUtils';
+import { DOC_CATEGORIES, formatBytes } from '../../lib/uploadUtils';
 import { playSfx } from '../../lib/sfx';
 
 interface LegalOpsViewProps {
@@ -396,7 +400,7 @@ export function LegalOpsView({
           },
           profile
         );
-        if (oUpload.contentDataUrl || oUpload.externalUrl) {
+        if (oUpload.rawFile || oUpload.externalUrl) {
           await createDocumentRecord(
             {
               caseItem: target,
@@ -406,8 +410,8 @@ export function LegalOpsView({
               fileName: oUpload.fileName || `Opposition Notice - ${oOpponent}`,
               mimeType: oUpload.mimeType,
               fileSize: oUpload.fileSize,
+              rawFile: oUpload.rawFile,
               externalUrl: oUpload.externalUrl,
-              contentDataUrl: oUpload.contentDataUrl,
               notes: `Opponent: ${oOpponent}${oNotice ? ` · Notice ${oNotice}` : ''}`,
             },
             profile
@@ -516,8 +520,8 @@ export function LegalOpsView({
       const target = cases.find((c) => c.id === selectedDocCaseId);
       if (!target) return notify('Create or select a case first.', 'err');
       const finalName = dTitle.trim() || dUpload.fileName.trim();
-      if (!finalName && !dUpload.externalUrl.trim()) {
-        return notify('Drop a file, select an image, or paste a Google Drive URL.', 'err');
+      if (!dUpload.rawFile && !dUpload.externalUrl.trim()) {
+        return notify('Drop a file or paste a Google Drive URL.', 'err');
       }
       setBusy(true);
       try {
@@ -530,8 +534,8 @@ export function LegalOpsView({
             fileName: finalName || dCategory,
             mimeType: dUpload.mimeType,
             fileSize: dUpload.fileSize,
+            rawFile: dUpload.rawFile,
             externalUrl: dUpload.externalUrl,
-            contentDataUrl: dUpload.contentDataUrl,
             notes: dNotes,
           },
           profile
@@ -639,8 +643,9 @@ export function LegalOpsView({
           </div>
           <div className="divide-y divide-[var(--line)]">
             {documents.map((d) => {
-              const isImg = isImageDataUrl(d.contentDataUrl);
-              const canPreview = isImg || Boolean(d.contentDataUrl?.startsWith('data:application/pdf'));
+              const isImg = isStoredRasterImage(d);
+              const canPreview = isImg || isStoredPdf(d);
+              const canDownload = Boolean(d.contentDataUrl || d.storageBackend === 'storage');
               return (
                 <div key={d.id} className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-[var(--surface-subtle)]/50 transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
@@ -651,10 +656,10 @@ export function LegalOpsView({
                           playSfx('click');
                           setPreviewDoc(d);
                         }}
-                        className="w-10 h-10 rounded-lg border border-[var(--line)] bg-white p-0.5 shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform"
+                        className="w-10 h-10 rounded-lg border border-[var(--line)] bg-white p-0.5 shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform flex items-center justify-center"
                         title="Preview image"
                       >
-                        <img src={d.contentDataUrl} alt={d.fileName} className="w-full h-full object-contain" />
+                        <AuthenticatedDocThumb doc={d} className="w-full h-full object-contain" />
                       </button>
                     ) : (
                       <div className="w-10 h-10 rounded-lg bg-[#351354]/8 dark:bg-[#C5A568]/12 flex items-center justify-center shrink-0">
@@ -687,10 +692,15 @@ export function LegalOpsView({
                         <Eye className="w-4 h-4" />
                       </button>
                     )}
-                    {d.contentDataUrl && (
-                      <a href={d.contentDataUrl} download={d.fileName} className="p-1.5 rounded hover:bg-[var(--surface-subtle)]" title="Download">
+                    {canDownload && (
+                      <button
+                        type="button"
+                        onClick={() => triggerAuthenticatedDownload(d, (msg) => notify(msg, 'err'))}
+                        className="p-1.5 rounded hover:bg-[var(--surface-subtle)] cursor-pointer"
+                        title="Download"
+                      >
                         <Download className="w-4 h-4" />
-                      </a>
+                      </button>
                     )}
                     {d.externalUrl && (
                       <a href={d.externalUrl} target="_blank" rel="noopener noreferrer" className="p-1.5 rounded hover:bg-[var(--surface-subtle)] text-[#FF6418]" title="Open link">
@@ -737,7 +747,7 @@ export function LegalOpsView({
 
   const handleCertQuickUpload = async () => {
     if (!selectedCertCase) return;
-    if (!certUploadFile.contentDataUrl && !certUploadFile.externalUrl) {
+    if (!certUploadFile.rawFile && !certUploadFile.externalUrl) {
       return notify('Choose a scan or paste a Drive link first.', 'err');
     }
     setBusy(true);
@@ -751,8 +761,8 @@ export function LegalOpsView({
           fileName: certUploadFile.fileName || `${selectedCertCase.caseRef} ${certUploadCat}`,
           mimeType: certUploadFile.mimeType,
           fileSize: certUploadFile.fileSize,
+          rawFile: certUploadFile.rawFile,
           externalUrl: certUploadFile.externalUrl,
-          contentDataUrl: certUploadFile.contentDataUrl,
           notes: selectedCertCase.certificateNumber
             ? `Cert #${selectedCertCase.certificateNumber}`
             : 'Uploaded from Certificates & Dispatch console.',

@@ -15,6 +15,7 @@ import {
   getStageProgressPercent,
 } from '../lib/workflow';
 import { BrandMark } from './BrandMark';
+import { AuthenticatedDocThumb, isStoredRasterImage } from './FileUploadField';
 
 interface CasePrintModalProps {
   caseItem: CaseRecord;
@@ -41,8 +42,7 @@ export function CasePrintModal({
   const caseDocs = documents.filter((d) => d.caseId === caseItem.id);
   const artworkDoc = caseDocs.find(
     (d) =>
-      d.contentDataUrl &&
-      d.contentDataUrl.startsWith('data:image/') &&
+      isStoredRasterImage(d) &&
       (d.category === 'Mark Artwork / Logo' || /logo|artwork|mark|design/i.test(d.fileName))
   );
   const caseLogs = auditLogs.filter((a) => a.caseId === caseItem.id).slice(0, 12);
@@ -96,10 +96,10 @@ export function CasePrintModal({
 
           <div className="grid grid-cols-3 gap-5">
             <div className="col-span-2 flex items-start gap-4">
-              {artworkDoc?.contentDataUrl && (
+              {artworkDoc && (
                 <div className="w-20 h-20 rounded-lg border border-[#E0DAE8] bg-white p-1.5 flex items-center justify-center shrink-0">
-                  <img
-                    src={artworkDoc.contentDataUrl}
+                  <AuthenticatedDocThumb
+                    doc={artworkDoc}
                     alt={caseItem.markName}
                     className="max-w-full max-h-full object-contain"
                   />

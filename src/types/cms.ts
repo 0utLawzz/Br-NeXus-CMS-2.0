@@ -203,6 +203,8 @@ export interface CaseDocument {
   fileName: string;
   mimeType?: string;
   fileSize?: number;
+  storageBackend?: 'storage' | 'external';
+  downloadUrl?: string;
   externalUrl?: string;
   contentDataUrl?: string;
   notes?: string;

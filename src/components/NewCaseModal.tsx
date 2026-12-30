@@ -98,7 +98,7 @@ export function NewCaseModal({
         },
         profile
       );
-      if (artwork.contentDataUrl || artwork.externalUrl || artwork.fileName) {
+      if (artwork.rawFile || artwork.externalUrl) {
         await createDocumentRecord(
           {
             caseItem: created,
@@ -108,8 +108,8 @@ export function NewCaseModal({
             fileName: artwork.fileName || `${created.caseRef}-artwork`,
             mimeType: artwork.mimeType,
             fileSize: artwork.fileSize,
+            rawFile: artwork.rawFile,
             externalUrl: artwork.externalUrl,
-            contentDataUrl: artwork.contentDataUrl,
             notes: `Uploaded on case opening (${markType} mark).`,
           },
           profile

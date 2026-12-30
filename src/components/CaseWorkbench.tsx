@@ -54,12 +54,16 @@ import {
 } from '../lib/cmsService';
 import { CasePlanPanel } from './CasePlanPanel';
 import {
+  AuthenticatedDocThumb,
   DocumentPreviewModal,
   EMPTY_UPLOAD,
   FileUploadField,
   PendingUploadValue,
+  isStoredPdf,
+  isStoredRasterImage,
+  triggerAuthenticatedDownload,
 } from './FileUploadField';
-import { DOC_CATEGORIES, formatBytes, isImageDataUrl } from '../lib/uploadUtils';
+import { DOC_CATEGORIES, formatBytes } from '../lib/uploadUtils';
 import { playSfx } from '../lib/sfx';
 
 interface CaseWorkbenchProps {
@@ -158,7 +162,7 @@ export function CaseWorkbench({
   const caseDocs = documents.filter((d) => d.caseId === caseItem.id);
   const caseLogs = auditLogs.filter((a) => a.caseId === caseItem.id);
   const artworkDoc = caseDocs.find(
-    (d) => d.category === 'Mark Artwork / Logo' && isImageDataUrl(d.contentDataUrl)
+    (d) => d.category === 'Mark Artwork / Logo' && isStoredRasterImage(d)
   );
 
   const nextStageIdx = STAGE_ORDER.indexOf(caseItem.stage) + 1;
@@ -203,8 +207,8 @@ export function CaseWorkbench({
                 className="w-12 h-12 rounded-xl bg-white p-1 border border-[#C5A568]/50 shadow-sm shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform"
                 title="Preview Mark Artwork / Logo"
               >
-                <img
-                  src={artworkDoc.contentDataUrl}
+                <AuthenticatedDocThumb
+                  doc={artworkDoc}
                   alt={caseItem.markName}
                   className="w-full h-full object-contain"
                 />
@@ -304,7 +308,7 @@ export function CaseWorkbench({
               </div>
               <button
                 type="button"
-                disabled={busy || (!artworkUpload.contentDataUrl && !artworkUpload.externalUrl)}
+                disabled={busy || (!artworkUpload.rawFile && !artworkUpload.externalUrl)}
                 onClick={() =>
                   runAction(
                     async () => {
@@ -317,8 +321,8 @@ export function CaseWorkbench({
                           fileName: artworkUpload.fileName || `${caseItem.markName} Logo`,
                           mimeType: artworkUpload.mimeType,
                           fileSize: artworkUpload.fileSize,
+                          rawFile: artworkUpload.rawFile,
                           externalUrl: artworkUpload.externalUrl,
-                          contentDataUrl: artworkUpload.contentDataUrl,
                           notes: 'Uploaded from Case Workbench header.',
                         },
                         profile
@@ -578,7 +582,7 @@ export function CaseWorkbench({
                     </div>
                     <button
                       type="button"
-                      disabled={busy || (!stageDocUpload.fileName && !stageDocUpload.externalUrl)}
+                      disabled={busy || (!stageDocUpload.rawFile && !stageDocUpload.externalUrl)}
                       onClick={() =>
                         runAction(
                           async () => {
@@ -591,8 +595,8 @@ export function CaseWorkbench({
                                 fileName: stageDocUpload.fileName || stageDocCat,
                                 mimeType: stageDocUpload.mimeType,
                                 fileSize: stageDocUpload.fileSize,
+                                rawFile: stageDocUpload.rawFile,
                                 externalUrl: stageDocUpload.externalUrl,
-                                contentDataUrl: stageDocUpload.contentDataUrl,
                                 notes: `Quick upload from ${SUB_STAGE_LABELS[caseItem.subStage] || caseItem.subStage}.`,
                               },
                               profile
@@ -748,7 +752,7 @@ export function CaseWorkbench({
                       );
                       if (
                         canEditCase &&
-                        (ledgerUpload.contentDataUrl || ledgerUpload.externalUrl)
+                        (ledgerUpload.rawFile || ledgerUpload.externalUrl)
                       ) {
                         await createDocumentRecord(
                           {
@@ -759,8 +763,8 @@ export function CaseWorkbench({
                             fileName: ledgerUpload.fileName || `${ledgerCat} Receipt ${ledgerReceipt || ''}`.trim(),
                             mimeType: ledgerUpload.mimeType,
                             fileSize: ledgerUpload.fileSize,
+                            rawFile: ledgerUpload.rawFile,
                             externalUrl: ledgerUpload.externalUrl,
-                            contentDataUrl: ledgerUpload.contentDataUrl,
                             notes: ledgerNote || `Attached to ${ledgerCat} ${ledgerKind} (${settings.currency} ${amt}).`,
                           },
                           profile
@@ -920,7 +924,7 @@ export function CaseWorkbench({
                         },
                         profile
                       );
-                      if (oppUpload.contentDataUrl || oppUpload.externalUrl) {
+                      if (oppUpload.rawFile || oppUpload.externalUrl) {
                         await createDocumentRecord(
                           {
                             caseItem,
@@ -930,8 +934,8 @@ export function CaseWorkbench({
                             fileName: oppUpload.fileName || `Opposition Notice - ${oppName}`,
                             mimeType: oppUpload.mimeType,
                             fileSize: oppUpload.fileSize,
+                            rawFile: oppUpload.rawFile,
                             externalUrl: oppUpload.externalUrl,
-                            contentDataUrl: oppUpload.contentDataUrl,
                             notes: `Opponent: ${oppName}${oppNotice ? ` · Notice ${oppNotice}` : ''}`,
                           },
                           profile
@@ -1045,8 +1049,8 @@ export function CaseWorkbench({
                   onSubmit={(e) => {
                     e.preventDefault();
                     const finalName = docFileName.trim() || docUpload.fileName.trim();
-                    if (!finalName && !docUpload.externalUrl.trim()) {
-                      return notify('Drop a file, enter a title, or paste a Google Drive link.', 'err');
+                    if (!docUpload.rawFile && !docUpload.externalUrl.trim()) {
+                      return notify('Drop a file or paste a Google Drive link.', 'err');
                     }
                     runAction(
                       async () => {
@@ -1059,8 +1063,8 @@ export function CaseWorkbench({
                             fileName: finalName || docCategory,
                             mimeType: docUpload.mimeType,
                             fileSize: docUpload.fileSize,
+                            rawFile: docUpload.rawFile,
                             externalUrl: docUpload.externalUrl,
-                            contentDataUrl: docUpload.contentDataUrl,
                             notes: docNotes,
                           },
                           profile
@@ -1130,8 +1134,9 @@ export function CaseWorkbench({
 
               <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-xl overflow-hidden">
                 {caseDocs.map((d) => {
-                  const isImg = isImageDataUrl(d.contentDataUrl);
-                  const canPreview = isImg || Boolean(d.contentDataUrl?.startsWith('data:application/pdf'));
+                  const isImg = isStoredRasterImage(d);
+                  const canPreview = isImg || isStoredPdf(d);
+                  const canDownload = Boolean(d.contentDataUrl || d.storageBackend === 'storage');
                   return (
                     <div key={d.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/50 transition-colors">
                       <div className="flex items-center gap-3 min-w-0">
@@ -1142,10 +1147,10 @@ export function CaseWorkbench({
                               playSfx('click');
                               setPreviewDoc(d);
                             }}
-                            className="w-10 h-10 rounded-lg border border-[var(--line)] bg-white p-0.5 shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform"
+                            className="w-10 h-10 rounded-lg border border-[var(--line)] bg-white p-0.5 shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform flex items-center justify-center"
                             title="Preview image"
                           >
-                            <img src={d.contentDataUrl} alt={d.fileName} className="w-full h-full object-contain" />
+                            <AuthenticatedDocThumb doc={d} className="w-full h-full object-contain" />
                           </button>
                         ) : (
                           <div className="w-10 h-10 rounded-lg bg-[#351354]/8 dark:bg-[#C5A568]/12 flex items-center justify-center shrink-0">
@@ -1174,15 +1179,15 @@ export function CaseWorkbench({
                             <Eye className="w-4 h-4" />
                           </button>
                         )}
-                        {d.contentDataUrl && (
-                          <a
-                            href={d.contentDataUrl}
-                            download={d.fileName}
-                            className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)]"
+                        {canDownload && (
+                          <button
+                            type="button"
+                            onClick={() => triggerAuthenticatedDownload(d, (msg) => notify(msg, 'err'))}
+                            className="p-1.5 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--ink-muted)] cursor-pointer"
                             title="Download"
                           >
                             <Download className="w-4 h-4" />
-                          </a>
+                          </button>
                         )}
                         {d.externalUrl && (
                           <a
@@ -1344,7 +1349,7 @@ export function CaseWorkbench({
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      disabled={busy || (!certDocUpload.contentDataUrl && !certDocUpload.externalUrl)}
+                      disabled={busy || (!certDocUpload.rawFile && !certDocUpload.externalUrl)}
                       onClick={() =>
                         runAction(
                           async () => {
@@ -1357,8 +1362,8 @@ export function CaseWorkbench({
                                 fileName: certDocUpload.fileName || `${caseItem.caseRef} ${certDocCat}`,
                                 mimeType: certDocUpload.mimeType,
                                 fileSize: certDocUpload.fileSize,
+                                rawFile: certDocUpload.rawFile,
                                 externalUrl: certDocUpload.externalUrl,
-                                contentDataUrl: certDocUpload.contentDataUrl,
                                 notes: `${certNo ? `Cert #${certNo}` : ''}${trackingNo ? ` · Tracking ${trackingNo}` : ''}`.trim(),
                               },
                               profile

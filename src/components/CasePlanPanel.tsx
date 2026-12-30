@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { CalendarClock, CheckSquare, Save, Square } from 'lucide-react';
-import { db, OperationType, handleFirestoreError } from '../lib/firebase';
+import { nexusApi, type CasePlanData } from '../lib/apiClient';
 import {
   APPLICANT_TYPE_DOCS,
   SUB_STAGE_TASKS,
@@ -10,20 +9,6 @@ import {
 } from '../lib/brandexUtils';
 import { CaseRecord, UserProfile } from '../types/cms';
 import { SUB_STAGE_LABELS } from '../lib/workflow';
-
-interface CasePlanData {
-  task?: string;
-  disposition?: string;
-  pendingWith?: string;
-  applicantType?: string;
-  nextAction?: string;
-  actionDate?: string;
-  followUpDate?: string;
-  legalDeadlineDate?: string;
-  checklist?: Record<string, boolean>;
-  updatedBy?: string;
-  updatedAt?: string;
-}
 
 interface CasePlanPanelProps {
   caseItem: CaseRecord;
@@ -42,9 +27,8 @@ export function CasePlanPanel({ caseItem, profile, canEdit, notify }: CasePlanPa
     const load = async () => {
       setLoading(true);
       try {
-        const snap = await getDoc(doc(db, 'casePlans', caseItem.id));
-        if (active && snap.exists()) {
-          const data = snap.data() as CasePlanData;
+        const data = await nexusApi.getCasePlan(caseItem.id);
+        if (active && data) {
           setPlan({ ...data, checklist: data.checklist || {} });
         } else if (active) {
           setPlan({ checklist: {} });
@@ -83,8 +67,7 @@ export function CasePlanPanel({ caseItem, profile, canEdit, notify }: CasePlanPa
   const handleSave = async () => {
     setSaving(true);
     try {
-      const ts = new Date().toISOString();
-      const payload = {
+      const payload: CasePlanData = {
         caseId: caseItem.id,
         caseRef: caseItem.caseRef,
         task: currentTask,
@@ -98,13 +81,12 @@ export function CasePlanPanel({ caseItem, profile, canEdit, notify }: CasePlanPa
         checklist: plan.checklist || {},
         ownerId: caseItem.ownerId || profile.uid,
         updatedBy: profile.displayName,
-        updatedAt: ts,
       };
-      await setDoc(doc(db, 'casePlans', caseItem.id), payload);
-      setPlan(payload);
+      const saved = await nexusApi.saveCasePlan(caseItem.id, payload);
+      setPlan({ ...saved, checklist: saved.checklist || {} });
       notify('Operational case plan & checklist saved.', 'ok');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `casePlans/${caseItem.id}`);
+      notify(error instanceof Error ? error.message : 'Unable to save case plan.', 'err');
     } finally {
       setSaving(false);
     }

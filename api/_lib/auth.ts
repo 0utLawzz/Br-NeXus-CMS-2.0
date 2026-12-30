@@ -1,89 +1,77 @@
+import type { IncomingMessage } from 'node:http';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { UserRole } from '../src/types/cms';
+import type { UserRole } from '../../src/types/cms';
 import { getSql } from './db';
-import { HttpError, type AuthUser, type Env } from './env';
+import { HttpError, type AuthUser } from './http';
 
 const GOOGLE_JWKS = createRemoteJWKSet(
   new URL('https://www.googleapis.com/oauth2/v3/certs')
 );
 
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/robot/v1/metadata/jwk/securetoken@system.gserviceaccount.com')
-);
+const DEFAULT_ADMIN_EMAIL = 'net2outlawzz@gmail.com';
+const DEFAULT_VIEWER_EMAILS = ['brandex004@gmail.com', 'brandex786@gmail.com'];
 
-interface VerifiedClaims {
+interface VerifiedGoogleClaims {
   uid: string;
   email: string;
   name: string;
   picture: string;
 }
 
-async function verifyBearerToken(token: string, env: Env): Promise<VerifiedClaims> {
-  // Primary: standard Google OIDC ID token (for Neon + Cloudflare Workers standalone auth)
-  if (env.GOOGLE_CLIENT_ID) {
-    try {
-      const { payload } = await jwtVerify(token, GOOGLE_JWKS, {
-        issuer: ['https://accounts.google.com', 'accounts.google.com'],
-        audience: env.GOOGLE_CLIENT_ID,
-      });
-      if (payload.email_verified !== true || typeof payload.email !== 'string' || !payload.sub) {
-        throw new HttpError(401, 'Verified Google email required.');
-      }
-      return {
-        uid: String(payload.sub),
-        email: payload.email.toLowerCase(),
-        name: typeof payload.name === 'string' ? payload.name : '',
-        picture: typeof payload.picture === 'string' ? payload.picture : '',
-      };
-    } catch {
-      // Fall through to optional Firebase token check during dual-run transition
-    }
-  }
-
-  // Optional dual-run bridge: verifies Firebase Auth ID tokens during migration cutover
-  if (env.FIREBASE_PROJECT_ID) {
-    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
-      audience: env.FIREBASE_PROJECT_ID,
-    });
-    if (payload.email_verified !== true || typeof payload.email !== 'string' || !payload.sub) {
-      throw new HttpError(401, 'Verified email required.');
-    }
-    return {
-      uid: String(payload.sub),
-      email: payload.email.toLowerCase(),
-      name: typeof payload.name === 'string' ? payload.name : '',
-      picture: typeof payload.picture === 'string' ? payload.picture : '',
-    };
-  }
-
-  throw new HttpError(401, 'Invalid or expired authentication token.');
+export function getGoogleClientId(): string {
+  return (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 }
 
-function parseEmailList(raw?: string): string[] {
-  return (raw || '')
+function parseEmailList(raw: string | undefined, fallback: string[]): string[] {
+  const source = raw && raw.trim() ? raw : fallback.join(',');
+  return source
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 }
 
-export async function authenticateRequest(request: Request, env: Env): Promise<AuthUser> {
-  const authHeader = request.headers.get('Authorization') || '';
-  if (!authHeader.startsWith('Bearer ')) {
+async function verifyGoogleIdToken(token: string): Promise<VerifiedGoogleClaims> {
+  const clientId = getGoogleClientId();
+  if (!clientId) {
+    throw new HttpError(500, 'GOOGLE_CLIENT_ID is not configured on the server.');
+  }
+  try {
+    const { payload } = await jwtVerify(token, GOOGLE_JWKS, {
+      issuer: ['https://accounts.google.com', 'accounts.google.com'],
+      audience: clientId,
+    });
+    if (payload.email_verified !== true || typeof payload.email !== 'string' || !payload.sub) {
+      throw new HttpError(401, 'A verified Google email address is required.');
+    }
+    return {
+      uid: String(payload.sub),
+      email: payload.email.trim().toLowerCase(),
+      name: typeof payload.name === 'string' ? payload.name.trim() : '',
+      picture: typeof payload.picture === 'string' ? payload.picture.trim() : '',
+    };
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(401, 'Invalid or expired Google sign-in token. Please sign in again.');
+  }
+}
+
+export async function authenticateRequest(req: IncomingMessage): Promise<AuthUser> {
+  const header = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  if (!header.startsWith('Bearer ')) {
     throw new HttpError(401, 'Missing Bearer authorization header.');
   }
-  const token = authHeader.slice('Bearer '.length).trim();
+  const token = header.slice('Bearer '.length).trim();
   if (!token) {
     throw new HttpError(401, 'Empty authentication token.');
   }
 
-  const claims = await verifyBearerToken(token, env);
-  const adminEmail = (env.ADMIN_EMAIL || 'net2outlawzz@gmail.com').trim().toLowerCase();
-  const allowedViewers = parseEmailList(env.ALLOWED_VIEWER_EMAILS);
+  const claims = await verifyGoogleIdToken(token);
+  const adminEmail = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  const allowedViewers = parseEmailList(process.env.ALLOWED_VIEWER_EMAILS, DEFAULT_VIEWER_EMAILS);
   const isBootstrapAdmin = claims.email === adminEmail;
   const isAllowedViewer = allowedViewers.includes(claims.email);
 
-  const sql = getSql(env);
+  const sql = getSql();
   const existingRows = await sql`
     SELECT uid, email, display_name, title, role, active, photo_url, created_at, updated_at
     FROM users
@@ -94,11 +82,13 @@ export async function authenticateRequest(request: Request, env: Env): Promise<A
   if (existingRows.length > 0) {
     const row = existingRows[0];
     if (!row.active && !isBootstrapAdmin) {
-      throw new HttpError(403, 'Account is suspended.');
+      throw new HttpError(403, 'Account is suspended. Contact the CEO / Director.');
     }
     const role: UserRole = isBootstrapAdmin ? 'admin' : (row.role as UserRole);
+    const uid = String(row.uid);
     return {
-      uid: String(row.uid),
+      id: uid,
+      uid,
       email: String(row.email),
       displayName: String(row.display_name),
       title: String(row.title || ''),
@@ -129,15 +119,17 @@ export async function authenticateRequest(request: Request, env: Env): Promise<A
     INSERT INTO users (uid, email, display_name, title, role, active, photo_url)
     VALUES (${claims.uid}, ${claims.email}, ${displayName}, ${title}, ${role}, TRUE, ${claims.picture})
     ON CONFLICT (email) DO UPDATE SET
-      display_name = EXCLUDED.display_name,
+      display_name = CASE WHEN users.role = 'admin' THEN users.display_name ELSE EXCLUDED.display_name END,
       photo_url = CASE WHEN EXCLUDED.photo_url <> '' THEN EXCLUDED.photo_url ELSE users.photo_url END,
       updated_at = NOW()
     RETURNING uid, email, display_name, title, role, active, photo_url, created_at, updated_at
   `;
 
   const row = inserted[0];
+  const uid = String(row.uid);
   return {
-    uid: String(row.uid),
+    id: uid,
+    uid,
     email: String(row.email),
     displayName: String(row.display_name),
     title: String(row.title || ''),

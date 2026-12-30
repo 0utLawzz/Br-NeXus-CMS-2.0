@@ -1,5 +1,6 @@
-import type { CaseStage } from '../src/types/cms';
-import { HttpError } from './env';
+import crypto from 'node:crypto';
+import type { CaseStage } from '../../src/types/cms';
+import { HttpError } from './http';
 
 export const STAGE_ORDER: CaseStage[] = ['stage_1', 'stage_2', 'stage_3', 'stage_4', 'completed'];
 
@@ -16,7 +17,8 @@ export const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]);
 
-export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB private R2 object limit
+// Vercel Node serverless functions enforce a 4.5 MB request body ceiling.
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 export function isValidId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -70,6 +72,10 @@ export function safeExtFromMime(mimeType: string, fileName: string): string {
   if (fromMap[mimeType]) return fromMap[mimeType];
   const m = fileName.match(/\.([a-zA-Z0-9]{1,8})$/);
   return m ? m[1].toLowerCase() : 'bin';
+}
+
+export function normalizeTmDigits(val?: string | null): string {
+  return (val || '').replace(/\D/g, '');
 }
 
 export function assertStageTransitionAllowed(
@@ -131,6 +137,22 @@ export function dateStr(val: unknown): string {
   if (!val) return '';
   if (val instanceof Date) return val.toISOString().slice(0, 10);
   return String(val).slice(0, 10);
+}
+
+export function mapUserRow(r: Record<string, unknown>) {
+  const uid = String(r.uid);
+  return {
+    id: uid,
+    uid,
+    email: String(r.email),
+    displayName: String(r.display_name),
+    title: String(r.title || ''),
+    role: String(r.role),
+    active: Boolean(r.active),
+    photoURL: String(r.photo_url || ''),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
 }
 
 export function mapCaseRow(r: Record<string, unknown>) {
@@ -233,9 +255,53 @@ export function mapLedgerRow(r: Record<string, unknown>) {
   };
 }
 
+export function mapOppositionRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    caseId: String(r.case_id),
+    caseRef: String(r.case_ref),
+    opponentName: String(r.opponent_name),
+    opponentCounsel: String(r.opponent_counsel || ''),
+    noticeNumber: String(r.notice_number || ''),
+    noticeDate: dateStr(r.notice_date),
+    statutoryDeadline: dateStr(r.statutory_deadline),
+    hearingDate: dateStr(r.hearing_date),
+    extensionUntil: dateStr(r.extension_until),
+    status: String(r.status),
+    responseSummary: String(r.response_summary || ''),
+    evidenceNotes: String(r.evidence_notes || ''),
+    outcomeNotes: String(r.outcome_notes || ''),
+    ownerId: String(r.owner_id),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export function mapJournalRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    journalNumber: String(r.journal_number),
+    publishDate: dateStr(r.publish_date),
+    tmNumber: String(r.tm_number || ''),
+    markName: String(r.mark_name),
+    niceClass: String(r.nice_class || ''),
+    applicantName: String(r.applicant_name || ''),
+    pageNumber: String(r.page_number || ''),
+    matchedCaseId: r.matched_case_id ? String(r.matched_case_id) : '',
+    matchedCaseRef: String(r.matched_case_ref || ''),
+    matchConfidence: Number(r.match_confidence || 0),
+    matchStatus: String(r.match_status),
+    notes: String(r.notes || ''),
+    ownerId: String(r.owner_id),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
 export function mapDocumentRow(r: Record<string, unknown>) {
   const id = String(r.id);
-  const storageBackend = String(r.storage_backend || 'r2');
+  const rawBackend = String(r.storage_backend || 'external');
+  const isStoredFile = rawBackend !== 'external' && Boolean(r.object_key);
   return {
     id,
     caseId: String(r.case_id),
@@ -246,12 +312,99 @@ export function mapDocumentRow(r: Record<string, unknown>) {
     fileName: String(r.file_name),
     mimeType: String(r.mime_type || ''),
     fileSize: Number(r.file_size || 0),
-    storageBackend,
-    downloadUrl: storageBackend === 'r2' ? `/api/documents/${encodeURIComponent(id)}/download` : '',
+    storageBackend: isStoredFile ? 'storage' : 'external',
+    downloadUrl: isStoredFile ? `/api/documents/${encodeURIComponent(id)}/download` : '',
     externalUrl: String(r.external_url || ''),
     notes: String(r.notes || ''),
     uploadedBy: String(r.uploaded_by || ''),
     ownerId: String(r.owner_id),
     createdAt: iso(r.created_at),
+  };
+}
+
+export function mapAuditRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    caseId: r.case_id ? String(r.case_id) : undefined,
+    caseRef: String(r.case_ref || ''),
+    module: String(r.module),
+    action: String(r.action),
+    summary: String(r.summary),
+    fieldChanged: String(r.field_changed || ''),
+    previousValue: String(r.previous_value || ''),
+    newValue: String(r.new_value || ''),
+    correctionReason: String(r.correction_reason || ''),
+    actorUid: String(r.actor_uid),
+    actorName: String(r.actor_name || ''),
+    actorEmail: String(r.actor_email || ''),
+    createdAt: iso(r.created_at),
+  };
+}
+
+export function mapCasePlanRow(r: Record<string, unknown>) {
+  return {
+    caseId: String(r.case_id),
+    caseRef: String(r.case_ref),
+    task: String(r.task || ''),
+    disposition: String(r.disposition || 'Active'),
+    pendingWith: String(r.pending_with || ''),
+    applicantType: String(r.applicant_type || ''),
+    nextAction: String(r.next_action || ''),
+    actionDate: dateStr(r.action_date),
+    followUpDate: dateStr(r.follow_up_date),
+    legalDeadlineDate: dateStr(r.legal_deadline_date),
+    checklist:
+      r.checklist && typeof r.checklist === 'object' && !Array.isArray(r.checklist)
+        ? (r.checklist as Record<string, boolean>)
+        : {},
+    ownerId: String(r.owner_id),
+    updatedBy: String(r.updated_by || ''),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export function mapSavedViewRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    userId: String(r.user_id),
+    isShared: Boolean(r.is_shared),
+    filters: r.filters && typeof r.filters === 'object' ? r.filters : {},
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export function mapNotificationRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    caseId: r.case_id ? String(r.case_id) : undefined,
+    caseRef: String(r.case_ref || ''),
+    category: String(r.category),
+    severity: String(r.severity),
+    title: String(r.title),
+    message: String(r.message),
+    isStatutory: Boolean(r.is_statutory),
+    read: Boolean(r.read),
+    createdAt: iso(r.created_at),
+  };
+}
+
+export function mapSettingsRow(r: Record<string, unknown>) {
+  return {
+    id: 'workspace',
+    firmName: String(r.firm_name || 'BRANDEX LAW ASSOCIATE'),
+    currency: String(r.currency || 'PKR'),
+    defaultS1Fee: Number(r.default_s1_fee || 0),
+    defaultS2Fee: Number(r.default_s2_fee || 0),
+    defaultS3Fee: Number(r.default_s3_fee || 0),
+    defaultS4Fee: Number(r.default_s4_fee || 0),
+    defaultDeliveryFee: Number(r.default_delivery_fee || 0),
+    deadlineWarningDays: Number(r.deadline_warning_days || 14),
+    googleSheetsUrl: String(r.google_sheets_url || ''),
+    driveFolderUrl: String(r.drive_folder_url || ''),
+    updatedBy: String(r.updated_by || ''),
+    updatedAt: iso(r.updated_at),
   };
 }

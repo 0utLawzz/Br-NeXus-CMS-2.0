@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -13,13 +13,116 @@ import {
 } from 'lucide-react';
 import { CaseDocument } from '../types/cms';
 import {
-  ProcessedUploadFile,
   formatBytes,
   isImageDataUrl,
   isImageMime,
   processUploadFile,
 } from '../lib/uploadUtils';
+import { nexusApi } from '../lib/apiClient';
 import { playSfx } from '../lib/sfx';
+
+export const MAX_STORAGE_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel serverless ceiling)
+
+const SAFE_PREVIEW_IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
+
+export function isStoredRasterImage(doc: CaseDocument): boolean {
+  if (isImageDataUrl(doc.contentDataUrl)) return true;
+  if (doc.storageBackend !== 'storage') return false;
+  const mime = (doc.mimeType || '').toLowerCase();
+  if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp' || mime === 'image/gif') {
+    return true;
+  }
+  return SAFE_PREVIEW_IMAGE_RE.test(doc.fileName || '');
+}
+
+export function isStoredPdf(doc: CaseDocument): boolean {
+  if (doc.contentDataUrl && doc.contentDataUrl.startsWith('data:application/pdf')) return true;
+  if (doc.storageBackend !== 'storage') return false;
+  const mime = (doc.mimeType || '').toLowerCase();
+  return mime === 'application/pdf' || PDF_EXT_RE.test(doc.fileName || '');
+}
+
+export async function triggerAuthenticatedDownload(
+  doc: CaseDocument,
+  onError?: (msg: string) => void
+): Promise<void> {
+  try {
+    if (doc.contentDataUrl) {
+      const a = document.createElement('a');
+      a.href = doc.contentDataUrl;
+      a.download = doc.fileName || 'document';
+      a.click();
+      return;
+    }
+    if (doc.storageBackend === 'storage') {
+      const blob = await nexusApi.fetchDocumentBlob(doc.id, false);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.fileName || 'document';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      return;
+    }
+  } catch (err) {
+    onError?.(err instanceof Error ? err.message : 'Unable to download document.');
+  }
+}
+
+export function AuthenticatedDocThumb({
+  doc,
+  alt,
+  className = 'w-full h-full object-contain',
+}: {
+  doc: CaseDocument;
+  alt?: string;
+  className?: string;
+}) {
+  const [src, setSrc] = useState<string>(isImageDataUrl(doc.contentDataUrl) ? doc.contentDataUrl || '' : '');
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+
+    if (isImageDataUrl(doc.contentDataUrl)) {
+      setSrc(doc.contentDataUrl || '');
+      setFailed(false);
+      return;
+    }
+
+    if (doc.storageBackend !== 'storage' || !isStoredRasterImage(doc)) {
+      setSrc('');
+      return;
+    }
+
+    setFailed(false);
+    nexusApi
+      .fetchDocumentBlob(doc.id, true)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [doc.id, doc.contentDataUrl, doc.storageBackend, doc.mimeType, doc.fileName]);
+
+  if (failed || !src) {
+    return <ImageIcon className="w-4 h-4 text-[#351354] dark:text-[#C5A568]" />;
+  }
+
+  return <img src={src} alt={alt || doc.fileName} className={className} />;
+}
 
 export interface PendingUploadValue {
   fileName: string;
@@ -27,6 +130,7 @@ export interface PendingUploadValue {
   fileSize: number;
   contentDataUrl: string;
   externalUrl: string;
+  rawFile?: File | null;
 }
 
 export const EMPTY_UPLOAD: PendingUploadValue = {
@@ -35,6 +139,7 @@ export const EMPTY_UPLOAD: PendingUploadValue = {
   fileSize: 0,
   contentDataUrl: '',
   externalUrl: '',
+  rawFile: null,
 };
 
 interface FileUploadFieldProps {
@@ -54,7 +159,7 @@ export function FileUploadField({
   value,
   onChange,
   label = 'Upload File or Artwork',
-  hint = 'PNG, JPG, WEBP, SVG or PDF · Large images auto-compress',
+  hint = 'PNG, JPG, WEBP, SVG or PDF (max 4 MB) · Drive link for larger files',
   accept = 'image/*,.pdf,.doc,.docx,.csv,.xlsx',
   compact = false,
   allowExternalLink = true,
@@ -73,21 +178,43 @@ export function FileUploadField({
     if (!file || disabled) return;
     setProcessing(true);
     try {
-      const processed: ProcessedUploadFile = await processUploadFile(file);
-      if (processed.exceededInlineLimit) {
+      if (file.size > MAX_STORAGE_UPLOAD_BYTES) {
         onWarn?.(
-          'File is too large for inline storage — paste a Google Drive / cloud URL to attach it.'
+          'File exceeds the 4 MB direct upload limit — paste a Google Drive / cloud URL to attach it.'
         );
         setShowLinkInput(true);
-      } else {
-        playSfx('upload');
+        onChange({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          fileSize: file.size,
+          contentDataUrl: '',
+          externalUrl: value.externalUrl,
+          rawFile: null,
+        });
+        return;
       }
+
+      // Generate an in-memory thumbnail preview for raster images; rawFile is uploaded as multipart binary.
+      let previewDataUrl = '';
+      if (
+        file.type.startsWith('image/') &&
+        file.type !== 'image/svg+xml' &&
+        !file.name.toLowerCase().endsWith('.svg')
+      ) {
+        const processed = await processUploadFile(file).catch(() => null);
+        if (processed && processed.contentDataUrl && isImageDataUrl(processed.contentDataUrl)) {
+          previewDataUrl = processed.contentDataUrl;
+        }
+      }
+
+      playSfx('upload');
       onChange({
-        fileName: processed.fileName,
-        mimeType: processed.mimeType,
-        fileSize: processed.fileSize,
-        contentDataUrl: processed.contentDataUrl,
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        fileSize: file.size,
+        contentDataUrl: previewDataUrl,
         externalUrl: value.externalUrl,
+        rawFile: file,
       });
     } catch (err) {
       playSfx('error');
@@ -97,7 +224,7 @@ export function FileUploadField({
     }
   };
 
-  const hasFile = Boolean(value.fileName || value.contentDataUrl || value.externalUrl);
+  const hasFile = Boolean(value.rawFile || value.fileName || value.contentDataUrl || value.externalUrl);
   const showImageThumb = isImageDataUrl(value.contentDataUrl);
 
   if (compact) {
@@ -244,7 +371,7 @@ export function FileUploadField({
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold truncate">{value.fileName || 'Attachment ready'}</div>
               <div className="text-[11px] text-[var(--ink-muted)] mt-0.5 flex flex-wrap items-center gap-2">
-                {value.contentDataUrl && (
+                {(value.rawFile || value.contentDataUrl) && (
                   <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                     Ready to upload
                   </span>
@@ -329,9 +456,61 @@ interface DocumentPreviewModalProps {
 }
 
 export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps) {
+  const [blobUrl, setBlobUrl] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isImg = doc ? isStoredRasterImage(doc) : false;
+  const isPdf = doc ? isStoredPdf(doc) : false;
+  const isPrivateStored = doc?.storageBackend === 'storage' && !doc?.contentDataUrl;
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl = '';
+
+    setError(null);
+    if (!doc) {
+      setBlobUrl('');
+      setLoading(false);
+      return;
+    }
+
+    if (doc.contentDataUrl) {
+      setBlobUrl(doc.contentDataUrl);
+      setLoading(false);
+      return;
+    }
+
+    if (!isPrivateStored || (!isImg && !isPdf)) {
+      setBlobUrl('');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    nexusApi
+      .fetchDocumentBlob(doc.id, true)
+      .then((blob) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setBlobUrl(createdUrl);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load preview.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [doc, isImg, isPdf, isPrivateStored]);
+
   if (!doc) return null;
-  const isImg = isImageDataUrl(doc.contentDataUrl);
-  const isPdf = Boolean(doc.contentDataUrl && doc.contentDataUrl.startsWith('data:application/pdf'));
+
+  const canDownload = Boolean(doc.contentDataUrl || doc.storageBackend === 'storage');
 
   return (
     <div
@@ -350,15 +529,15 @@ export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {doc.contentDataUrl && (
-              <a
-                href={doc.contentDataUrl}
-                download={doc.fileName}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white text-xs font-semibold"
+            {canDownload && (
+              <button
+                type="button"
+                onClick={() => triggerAuthenticatedDownload(doc, setError)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF6418] hover:bg-[#e55612] text-white text-xs font-semibold cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download
-              </a>
+              </button>
             )}
             {doc.externalUrl && (
               <a
@@ -383,15 +562,25 @@ export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps
         </div>
 
         <div className="flex-1 overflow-auto p-6 flex items-center justify-center bg-[var(--canvas)] min-h-[280px]">
-          {isImg ? (
+          {loading ? (
+            <div className="flex flex-col items-center gap-2 text-xs text-[var(--ink-muted)] py-10">
+              <Loader2 className="w-6 h-6 animate-spin text-[#FF6418]" />
+              <span>Loading secure preview...</span>
+            </div>
+          ) : error ? (
+            <div className="text-center space-y-2 py-10 text-xs text-red-600 dark:text-red-400">
+              <FileText className="w-10 h-10 mx-auto opacity-70" />
+              <div className="font-semibold">{error}</div>
+            </div>
+          ) : isImg && blobUrl ? (
             <img
-              src={doc.contentDataUrl}
+              src={blobUrl}
               alt={doc.fileName}
               className="max-w-full max-h-[68vh] object-contain rounded-lg bg-white shadow-md border border-[var(--line)] p-2"
             />
-          ) : isPdf ? (
+          ) : isPdf && blobUrl ? (
             <iframe
-              src={doc.contentDataUrl}
+              src={blobUrl}
               title={doc.fileName}
               className="w-full h-[68vh] rounded-lg border border-[var(--line)] bg-white"
             />

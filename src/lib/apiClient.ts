@@ -1,13 +1,20 @@
 import type {
+  AuditLog,
   CaseDocument,
   CaseRecord,
   CaseStage,
   ClientRecord,
+  JournalEntry,
   LedgerCategory,
   LedgerEntry,
   LedgerEntryKind,
+  LedgerStatus,
+  NotificationItem,
+  OppositionEvent,
+  SavedView,
   SystemSettings,
   UserProfile,
+  UserRole,
 } from '../types/cms';
 
 export interface PaginatedResult<T> {
@@ -16,6 +23,29 @@ export interface PaginatedResult<T> {
   page: number;
   limit: number;
   totalPages: number;
+}
+
+export interface AuthConfigResponse {
+  googleClientId: string;
+  storageConfigured: boolean;
+  maxUploadBytes: number;
+}
+
+export interface CasePlanData {
+  caseId?: string;
+  caseRef?: string;
+  task?: string;
+  disposition?: string;
+  pendingWith?: string;
+  applicantType?: string;
+  nextAction?: string;
+  actionDate?: string;
+  followUpDate?: string;
+  legalDeadlineDate?: string;
+  checklist?: Record<string, boolean>;
+  ownerId?: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export interface DashboardSummary {
@@ -37,11 +67,20 @@ export interface DashboardSummary {
   }>;
 }
 
-// Held strictly in memory — never written to localStorage or sessionStorage.
+// Held strictly in JS memory — never stored in localStorage or sessionStorage.
 let inMemoryBearerToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
 
 export function setApiBearerToken(token: string | null): void {
   inMemoryBearerToken = token;
+}
+
+export function getApiBearerToken(): string | null {
+  return inMemoryBearerToken;
+}
+
+export function setOnUnauthorized(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
 }
 
 function apiBase(): string {
@@ -49,7 +88,7 @@ function apiBase(): string {
   return configured.replace(/\/+$/, '');
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiFetch<T>(path: string, init: RequestInit = {}, skipAuthCallback = false): Promise<T> {
   const headers = new Headers(init.headers);
   if (inMemoryBearerToken) {
     headers.set('Authorization', `Bearer ${inMemoryBearerToken}`);
@@ -66,6 +105,9 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
+    if (res.status === 401 && !skipAuthCallback && onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
   return data;
@@ -82,15 +124,41 @@ function qs(params: Record<string, string | number | undefined | null>): string 
   return built ? `?${built}` : '';
 }
 
+export async function fetchAllPages<T>(
+  fetcher: (page: number, limit: number) => Promise<PaginatedResult<T>>,
+  pageSize = 200
+): Promise<T[]> {
+  const first = await fetcher(1, pageSize);
+  const items = [...first.items];
+  for (let page = 2; page <= first.totalPages; page += 1) {
+    const next = await fetcher(page, pageSize);
+    items.push(...next.items);
+  }
+  return items;
+}
+
 export const nexusApi = {
-  health: () => apiFetch<{ ok: boolean; runtime: string; db: string }>('/api/health'),
-  me: () => apiFetch<UserProfile>('/api/me'),
+  health: () =>
+    apiFetch<{
+      ok: boolean;
+      runtime: string;
+      db: string;
+      storageConfigured: boolean;
+      googleAuthConfigured: boolean;
+    }>('/api/health', {}, true),
+  authConfig: () => apiFetch<AuthConfigResponse>('/api/auth/config', {}, true),
+  me: () => apiFetch<UserProfile>('/api/me', {}, true),
   dashboardSummary: () => apiFetch<DashboardSummary>('/api/dashboard/summary'),
 
   listClients: (opts: { page?: number; limit?: number; search?: string } = {}) =>
     apiFetch<PaginatedResult<ClientRecord>>(`/api/clients${qs(opts)}`),
   createClient: (payload: Omit<ClientRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) =>
     apiFetch<ClientRecord>('/api/clients', { method: 'POST', body: JSON.stringify(payload) }),
+  updateClient: (id: string, payload: Partial<ClientRecord>) =>
+    apiFetch<ClientRecord>(`/api/clients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   listCases: (opts: {
     page?: number;
@@ -110,10 +178,10 @@ export const nexusApi = {
     apiFetch<{
       caseItem: CaseRecord;
       ledger: LedgerEntry[];
-      documents: Array<CaseDocument & { downloadUrl?: string }>;
-      oppositions: unknown[];
-      auditLogs: unknown[];
-      plan: unknown;
+      documents: CaseDocument[];
+      oppositions: OppositionEvent[];
+      auditLogs: AuditLog[];
+      plan: CasePlanData | null;
     }>(`/api/cases/${encodeURIComponent(id)}`),
   createCase: (payload: Record<string, unknown>) =>
     apiFetch<CaseRecord>('/api/cases', { method: 'POST', body: JSON.stringify(payload) }),
@@ -124,7 +192,12 @@ export const nexusApi = {
     }),
   transitionStage: (
     caseId: string,
-    payload: { targetStage: CaseStage; targetSubStage?: string; stoppedReason?: string }
+    payload: {
+      targetStage: CaseStage;
+      targetSubStage?: string;
+      stoppedReason?: string;
+      deliveryConfirmed?: boolean;
+    }
   ) =>
     apiFetch<CaseRecord>(`/api/cases/${encodeURIComponent(caseId)}/transition`, {
       method: 'POST',
@@ -140,6 +213,13 @@ export const nexusApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getCasePlan: (caseId: string) =>
+    apiFetch<CasePlanData | null>(`/api/cases/${encodeURIComponent(caseId)}/plan`),
+  saveCasePlan: (caseId: string, payload: CasePlanData) =>
+    apiFetch<CasePlanData>(`/api/cases/${encodeURIComponent(caseId)}/plan`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   listLedger: (opts: { page?: number; limit?: number; caseId?: string; category?: string; status?: string } = {}) =>
     apiFetch<PaginatedResult<LedgerEntry>>(`/api/ledger${qs(opts)}`),
@@ -149,8 +229,11 @@ export const nexusApi = {
       category: LedgerCategory;
       entryKind: LedgerEntryKind;
       amount: number;
+      status?: LedgerStatus;
       receiptNumber?: string;
       paymentMethod?: string;
+      partyId?: string;
+      partyName?: string;
       referenceNote?: string;
       entryDate?: string;
     },
@@ -161,11 +244,18 @@ export const nexusApi = {
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify(payload),
     }),
+  voidLedger: (entryId: string) =>
+    apiFetch<{ entry: LedgerEntry; caseItem: CaseRecord }>(
+      `/api/ledger/${encodeURIComponent(entryId)}/void`,
+      { method: 'PATCH' }
+    ),
 
   listDocuments: (opts: { page?: number; limit?: number; caseId?: string } = {}) =>
-    apiFetch<PaginatedResult<CaseDocument & { downloadUrl?: string }>>(`/api/documents${qs(opts)}`),
+    apiFetch<PaginatedResult<CaseDocument>>(`/api/documents${qs(opts)}`),
   uploadDocument: (params: {
     caseId: string;
+    stage?: string;
+    subStage?: string;
     category: string;
     file: File;
     fileName?: string;
@@ -175,18 +265,24 @@ export const nexusApi = {
     form.set('caseId', params.caseId);
     form.set('category', params.category);
     form.set('file', params.file);
+    if (params.stage) form.set('stage', params.stage);
+    if (params.subStage) form.set('subStage', params.subStage);
     if (params.fileName) form.set('fileName', params.fileName);
     if (params.notes) form.set('notes', params.notes);
-    return apiFetch<CaseDocument & { downloadUrl?: string }>('/api/documents/upload', {
+    return apiFetch<CaseDocument>('/api/documents/upload', {
       method: 'POST',
       body: form,
     });
   },
   linkDocument: (payload: {
     caseId: string;
+    stage?: string;
+    subStage?: string;
     category: string;
     fileName: string;
     externalUrl: string;
+    mimeType?: string;
+    fileSize?: number;
     notes?: string;
   }) =>
     apiFetch<CaseDocument>('/api/documents/link', {
@@ -206,11 +302,67 @@ export const nexusApi = {
       `${apiBase()}/api/documents/${encodeURIComponent(docId)}/download${inline ? '?inline=1' : ''}`,
       { headers, credentials: 'include' }
     );
-    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    if (!res.ok) throw new Error(`Document download failed (${res.status})`);
     return res.blob();
   },
 
-  getSettings: () => apiFetch<SystemSettings>('/api/settings'),
-  saveSettings: (payload: SystemSettings) =>
+  listOppositions: (opts: { page?: number; limit?: number } = {}) =>
+    apiFetch<PaginatedResult<OppositionEvent>>(`/api/oppositions${qs(opts)}`),
+  createOpposition: (payload: Omit<OppositionEvent, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) =>
+    apiFetch<OppositionEvent>('/api/oppositions', { method: 'POST', body: JSON.stringify(payload) }),
+  updateOpposition: (id: string, patch: Partial<OppositionEvent>) =>
+    apiFetch<OppositionEvent>(`/api/oppositions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  listJournals: (opts: { page?: number; limit?: number } = {}) =>
+    apiFetch<PaginatedResult<JournalEntry>>(`/api/journals${qs(opts)}`),
+  createJournal: (payload: {
+    journalNumber: string;
+    publishDate?: string;
+    tmNumber?: string;
+    markName: string;
+    niceClass?: string;
+    applicantName?: string;
+    pageNumber?: string;
+    notes?: string;
+  }) =>
+    apiFetch<JournalEntry>('/api/journals', { method: 'POST', body: JSON.stringify(payload) }),
+  confirmJournalMatch: (journalId: string, caseId: string) =>
+    apiFetch<{ journal: JournalEntry; caseItem: CaseRecord }>(
+      `/api/journals/${encodeURIComponent(journalId)}/confirm`,
+      { method: 'POST', body: JSON.stringify({ caseId }) }
+    ),
+
+  listSavedViews: () => apiFetch<{ items: SavedView[] }>('/api/saved-views'),
+  createSavedView: (payload: { name: string; filters: SavedView['filters']; isShared: boolean }) =>
+    apiFetch<SavedView>('/api/saved-views', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteSavedView: (id: string) =>
+    apiFetch<{ deleted: boolean; id: string }>(`/api/saved-views/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  listNotifications: () => apiFetch<{ items: NotificationItem[] }>('/api/notifications'),
+  markNotificationRead: (id: string) =>
+    apiFetch<NotificationItem>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    }),
+
+  listAuditLogs: (opts: { page?: number; limit?: number; caseId?: string } = {}) =>
+    apiFetch<PaginatedResult<AuditLog>>(`/api/audit${qs(opts)}`),
+
+  getSettings: () => apiFetch<SystemSettings | null>('/api/settings'),
+  saveSettings: (payload: Omit<SystemSettings, 'id' | 'updatedAt' | 'updatedBy'>) =>
     apiFetch<SystemSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  listUsers: () => apiFetch<{ items: UserProfile[] }>('/api/users'),
+  updateUserRole: (uid: string, role: UserRole, active: boolean) =>
+    apiFetch<UserProfile>(`/api/users/${encodeURIComponent(uid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role, active }),
+    }),
+
+  removeLegacySampleData: () =>
+    apiFetch<{ removedCount: number }>('/api/admin/sample-data', { method: 'DELETE' }),
 };

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   Award,
   BarChart3,
@@ -26,11 +25,10 @@ import {
   X,
 } from 'lucide-react';
 import { isSfxEnabled, playSfx, setSfxEnabled } from './lib/sfx';
-import { auth, googleProvider, testFirestoreConnection } from './lib/firebase';
+import { nexusApi, setApiBearerToken, setOnUnauthorized } from './lib/apiClient';
 import {
   DEFAULT_SETTINGS,
   PortfolioSnapshot,
-  ensureUserProfile,
   loadPortfolio,
 } from './lib/cmsService';
 import { exportPortfolioExcel } from './lib/exports';
@@ -124,6 +122,10 @@ function AppShell() {
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string>(
+    ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '').trim()
+  );
+  const [configLoading, setConfigLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot>(EMPTY_PORTFOLIO);
   const [dataLoading, setDataLoading] = useState(false);
@@ -180,54 +182,70 @@ function AppShell() {
   }, [profile, notify]);
 
   useEffect(() => {
-    testFirestoreConnection();
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (user && user.email) {
-        try {
-          const prof = await ensureUserProfile(
-            user.uid,
-            user.email,
-            user.displayName || '',
-            user.photoURL || undefined
-          );
-          setProfile(prof);
-          setAuthReady(true);
-          await refreshData(prof);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Unable to initialize user profile.';
-          if (msg.startsWith('Access restricted:')) {
-            await signOut(auth).catch(() => {});
-          }
-          setAuthError(msg);
-          setProfile(null);
+    setOnUnauthorized(() => {
+      setApiBearerToken(null);
+      setProfile(null);
+      setPortfolio(EMPTY_PORTFOLIO);
+      setSelectedCaseId(null);
+      setPrintCaseId(null);
+      setAuthError('Your session expired. Please sign in with Google again.');
+    });
+
+    let active = true;
+    const init = async () => {
+      try {
+        const cfg = await nexusApi.authConfig();
+        if (active && cfg.googleClientId) {
+          setGoogleClientId(cfg.googleClientId);
+        }
+      } catch {
+        // Fallback to VITE_GOOGLE_CLIENT_ID if already bundled
+      } finally {
+        if (active) {
+          setConfigLoading(false);
           setAuthReady(true);
         }
-      } else {
-        setProfile(null);
-        setPortfolio(EMPTY_PORTFOLIO);
-        setAuthReady(true);
       }
-    });
-    return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    };
+    void init();
+
+    return () => {
+      active = false;
+      setOnUnauthorized(null);
+    };
   }, []);
 
-  const handleSignIn = async () => {
+  const handleGoogleCredential = useCallback(async (idToken: string) => {
     setAuthError(null);
     setAuthBusy(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      setApiBearerToken(idToken);
+      const prof = await nexusApi.me();
+      setProfile(prof);
+      await refreshData(prof);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      setApiBearerToken(null);
+      setProfile(null);
+      setPortfolio(EMPTY_PORTFOLIO);
+      setAuthError(err instanceof Error ? err.message : 'Sign-in verification failed.');
     } finally {
       setAuthBusy(false);
     }
-  };
+  }, [refreshData]);
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => {
     setSelectedCaseId(null);
     setPrintCaseId(null);
-    await signOut(auth);
+    setApiBearerToken(null);
+    setProfile(null);
+    setPortfolio(EMPTY_PORTFOLIO);
+    setAuthError(null);
+    try {
+      const g = (window as { google?: { accounts?: { id?: { disableAutoSelect?: () => void } } } }).google;
+      g?.accounts?.id?.disableAutoSelect?.();
+    } catch {
+      // ignore if GSI script not loaded
+    }
   };
 
   const handleExportExcel = () => {
@@ -253,7 +271,9 @@ function AppShell() {
   if (!profile) {
     return (
       <LoginView
-        onSignIn={handleSignIn}
+        googleClientId={googleClientId}
+        configLoading={configLoading}
+        onGoogleCredential={handleGoogleCredential}
         loading={authBusy}
         error={authError}
         dark={dark}
