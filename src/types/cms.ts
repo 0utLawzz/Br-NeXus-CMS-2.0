@@ -19,7 +19,7 @@ export type CaseSubStage =
   | 'completed'
   | 'stopped';
 
-export type MarkType = 'Word' | 'Device' | 'Combined' | 'Copyright';
+export type MarkType = 'Word' | 'Device' | 'Combined' | 'Copyright' | 'Unknown';
 export type CasePriority = 'Normal' | 'High' | 'Urgent';
 
 export type LedgerType = 'client';
@@ -68,6 +68,7 @@ export interface ClientRecord {
   city?: string;
   country?: string;
   address?: string;
+  driveFolderId?: string;
   notes?: string;
   ownerId: string;
   createdAt: string;
@@ -98,6 +99,8 @@ export interface CaseRecord {
   journalDate?: string;
   journalPage?: string;
   tags?: string[];
+  driveFolderId?: string;
+  financialsVerified?: boolean;
   s1Fee?: number;
   s1Paid?: number;
   s1Cleared: boolean;

@@ -178,10 +178,10 @@ export function CasePrintModal({
                 ].map((row) => (
                   <tr key={row.label}>
                     <td className="p-2 border border-[#E0DAE8]">{row.label}</td>
-                    <td className="p-2 border border-[#E0DAE8] text-right font-mono">{formatCurrency(row.fee, settings.currency)}</td>
-                    <td className="p-2 border border-[#E0DAE8] text-right font-mono">{formatCurrency(row.paid, settings.currency)}</td>
+                    <td className="p-2 border border-[#E0DAE8] text-right font-mono">{caseItem.financialsVerified === false ? 'Unverified' : formatCurrency(row.fee, settings.currency)}</td>
+                    <td className="p-2 border border-[#E0DAE8] text-right font-mono">{caseItem.financialsVerified === false ? 'Unverified' : formatCurrency(row.paid, settings.currency)}</td>
                     <td className={`p-2 border border-[#E0DAE8] font-semibold ${row.ok ? 'text-emerald-700' : 'text-[#FF6418]'}`}>
-                      {row.ok ? 'CLEARED' : 'PENDING'}
+                      {caseItem.financialsVerified === false ? 'RECONCILE' : row.ok ? 'CLEARED' : 'PENDING'}
                     </td>
                   </tr>
                 ))}

@@ -279,6 +279,9 @@ export function CaseWorkbench({
           </div>
         </div>
 
+        {caseItem.driveFolderId && /^[A-Za-z0-9_-]+$/.test(caseItem.driveFolderId) && (
+          <div className="px-6 py-2 bg-[var(--surface-subtle)] text-xs"><a className="text-[#351354] dark:text-[#C5A568] hover:underline" href={`https://drive.google.com/drive/folders/${caseItem.driveFolderId}`} target="_blank" rel="noreferrer">Open verified case folder</a></div>
+        )}
         {/* Inline Header Artwork Uploader */}
         {showArtworkUploader && canEditCase && (
           <div className="px-6 py-3 bg-[var(--surface-subtle)] border-b border-[var(--line)] space-y-2 animate-fade-up">
@@ -432,6 +435,9 @@ export function CaseWorkbench({
               {/* Payment Gate Matrix */}
               <div>
                 <h3 className="font-display text-sm font-bold mb-3">Mandatory Payment Gates</h3>
+                {caseItem.financialsVerified === false && (
+                  <p className="rounded-lg bg-amber-50 text-amber-800 p-3 mb-3 text-xs">Imported historical case: ledger and fee schedule not yet reconciled. Amounts are unknown, not zero; stage advances and payment posting are locked.</p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {[
                     { title: 'S1 Payment Gate', rule: 'Stage 1 → Stage 2', cleared: caseItem.s1Cleared, fee: caseItem.s1Fee, paid: caseItem.s1Paid },
@@ -459,7 +465,7 @@ export function CaseWorkbench({
                       </div>
                       <div className="text-[11px] text-[var(--ink-muted)] mt-1">{g.rule}</div>
                       <div className="font-mono text-xs mt-2 font-medium">
-                        {formatCurrency(g.paid, settings.currency)} / {formatCurrency(g.fee, settings.currency)}
+                        {caseItem.financialsVerified === false && g.title !== 'REC / Opening Policy' ? 'Awaiting reconciliation' : `${formatCurrency(g.paid, settings.currency)} / ${formatCurrency(g.fee, settings.currency)}`}
                       </div>
                     </div>
                   ))}
@@ -684,6 +690,7 @@ export function CaseWorkbench({
                     >
                       <option value="tmNumber">TM / CPR Number</option>
                       <option value="markName">Mark Name</option>
+                      <option value="markType">Mark Type (verified)</option>
                       <option value="niceClass">Nice Class</option>
                       <option value="city">Registry City</option>
                       <option value="filingDate">Filing Date</option>
@@ -728,7 +735,8 @@ export function CaseWorkbench({
           {/* TAB 2: CASE LEDGER */}
           {tab === 'ledger' && (
             <div className="space-y-6">
-              {canFinance && (
+              {caseItem.financialsVerified === false && <p className="p-3 rounded-lg bg-amber-50 text-amber-800 text-xs">Ledger reconciliation pending. No payments can be posted until the existing financial record is verified.</p>}
+              {canFinance && caseItem.financialsVerified !== false && (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
