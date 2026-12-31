@@ -50,8 +50,9 @@ export function FinanceView({
     .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status === 'cleared')
     .reduce((s, l) => s + l.amount, 0);
 
+  const unreconciledCases = cases.filter(c => c.financialsVerified === false).length;
   const outstandingCases = cases
-    .filter((c) => c.stage !== 'stopped')
+    .filter((c) => c.stage !== 'stopped' && c.financialsVerified !== false)
     .map((c) => {
       const due = (c.s1Fee || 0) + (c.s2Fee || 0) + (c.s3Fee || 0) + (c.s4Fee || 0) + (c.deliveryFee || 0);
       const paid = (c.s1Paid || 0) + (c.s2Paid || 0) + (c.s3Paid || 0) + (c.s4Paid || 0) + (c.deliveryPaid || 0);
@@ -72,6 +73,7 @@ export function FinanceView({
     const target = cases.find((c) => c.id === caseId);
     const amt = Number(amount);
     if (!target) return notify('Select a case.', 'err');
+    if (target.financialsVerified === false) return notify('Imported case ledger reconciliation pending.', 'err');
     if (!amt || amt <= 0) return notify('Enter a positive amount.', 'err');
     setBusy(true);
     try {
@@ -139,6 +141,7 @@ export function FinanceView({
         </div>
       </div>
 
+      {unreconciledCases > 0 && <div className="rounded-lg p-3 text-xs bg-amber-50 text-amber-800">{unreconciledCases} imported cases have unverified fees or balances and are excluded from outstanding totals.</div>}
       {/* Policy Banner */}
       <div className="px-4 py-3 rounded-lg border border-[#C5A568]/40 bg-[#C5A568]/10 text-xs flex items-center gap-2.5">
         <ShieldCheck className="w-4 h-4 text-[#C5A568] shrink-0" />
@@ -158,8 +161,8 @@ export function FinanceView({
               className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)]"
             >
               {cases.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.caseRef} — {c.markName}
+                <option key={c.id} value={c.id} disabled={c.financialsVerified === false}>
+                  {c.caseRef} — {c.markName}{c.financialsVerified === false ? ' (reconcile first)' : ''}
                 </option>
               ))}
             </select>

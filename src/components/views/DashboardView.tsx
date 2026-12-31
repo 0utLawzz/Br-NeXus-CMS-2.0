@@ -97,8 +97,9 @@ export function DashboardView({
   const clientPaid = ledger
     .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status === 'cleared')
     .reduce((sum, l) => sum + l.amount, 0);
+  const unreconciledCases = cases.filter(c => c.financialsVerified === false).length;
   const clientOutstanding = cases.reduce((sum, c) => {
-    if (c.stage === 'stopped') return sum;
+    if (c.stage === 'stopped' || c.financialsVerified === false) return sum;
     const due = (c.s1Fee || 0) + (c.s2Fee || 0) + (c.s3Fee || 0) + (c.s4Fee || 0) + (c.deliveryFee || 0);
     const paid = (c.s1Paid || 0) + (c.s2Paid || 0) + (c.s3Paid || 0) + (c.s4Paid || 0) + (c.deliveryPaid || 0);
     return sum + Math.max(0, due - paid);
@@ -168,7 +169,8 @@ export function DashboardView({
             {formatCurrency(clientPaid, settings.currency)}
           </div>
           <div className="text-xs text-[var(--ink-muted)] mt-2 font-mono tabular-nums">
-            {formatCurrency(clientOutstanding, settings.currency)} scheduled balance
+            {formatCurrency(clientOutstanding, settings.currency)} verified scheduled balance
+            {unreconciledCases > 0 && <div className="text-[#FF6418] mt-1">{unreconciledCases} imported cases awaiting reconciliation</div>}
           </div>
         </button>
 

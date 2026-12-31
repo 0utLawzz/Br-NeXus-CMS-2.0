@@ -64,6 +64,7 @@ const MANAGERS: UserRole[] = ['admin', 'manager'];
 const CORRECTION_COLUMN_ALLOWLIST: Record<string, string> = {
   tmNumber: 'tm_number',
   markName: 'mark_name',
+  markType: 'mark_type',
   niceClass: 'nice_class',
   city: 'city',
   filingDate: 'filing_date',
@@ -164,7 +165,7 @@ async function recomputeAndSyncCaseFinancials(
     const requested = sum(cat, 'request');
     const fee = requested > 0 ? requested : fallbackFee;
     const paid = sum(cat, 'receipt');
-    const cleared = fee > 0 ? paid >= fee : paid > 0;
+    const cleared = prev.financials_verified !== false && (fee > 0 ? paid >= fee : paid > 0);
     return { fee, paid, cleared };
   };
 
@@ -342,6 +343,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             (SELECT COUNT(*)::int FROM cases WHERE stage NOT IN ('completed', 'stopped')) AS active_cases,
             (SELECT COUNT(*)::int FROM cases WHERE stage = 'completed') AS completed_cases,
             (SELECT COUNT(*)::int FROM cases WHERE
+              (stage NOT IN ('completed', 'stopped') AND financials_verified = FALSE) OR
               (stage = 'stage_1' AND NOT s1_cleared) OR
               (stage = 'stage_2' AND NOT s2_cleared) OR
               (stage = 'stage_3' AND NOT s3_cleared) OR
@@ -352,7 +354,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             (SELECT COALESCE(SUM(GREATEST(0,
               (s1_fee + s2_fee + s3_fee + s4_fee + delivery_fee) -
               (s1_paid + s2_paid + s3_paid + s4_paid + delivery_paid)
-            )), 0) FROM cases WHERE stage <> 'stopped') AS client_outstanding,
+            )), 0) FROM cases WHERE stage <> 'stopped' AND financials_verified = TRUE) AS client_outstanding,
+            (SELECT COUNT(*)::int FROM cases WHERE financials_verified = FALSE) AS unreconciled_cases,
             (SELECT COUNT(*)::int FROM oppositions
               WHERE status NOT IN ('dismissed', 'sustained', 'settled')) AS active_oppositions,
             (SELECT COUNT(*)::int FROM journals WHERE match_status = 'suggested') AS suggested_matches
@@ -380,6 +383,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           blockedCases: Number(kpi.blocked_cases || 0),
           clientPaid: Number(kpi.client_paid || 0),
           clientOutstanding: Number(kpi.client_outstanding || 0),
+          unreconciledCases: Number(kpi.unreconciled_cases || 0),
           activeOppositions: Number(kpi.active_oppositions || 0),
           suggestedMatches: Number(kpi.suggested_matches || 0),
           stageCounts: stageRows.map((r) => ({ stage: String(r.stage), count: Number(r.count) })),
@@ -546,9 +550,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       if (filingTo) whereClauses.push(`filing_date <= ${add(filingTo)}`);
 
       if (paymentStatus === 'cleared') {
-        whereClauses.push(`(stage = 'completed' OR (s1_cleared AND s2_cleared AND s3_cleared AND s4_cleared AND delivery_cleared))`);
+        whereClauses.push(`(financials_verified AND (stage = 'completed' OR (s1_cleared AND s2_cleared AND s3_cleared AND s4_cleared AND delivery_cleared)))`);
       } else if (paymentStatus === 'blocked') {
         whereClauses.push(`(
+          (stage NOT IN ('completed', 'stopped') AND financials_verified = FALSE) OR
           (stage = 'stage_1' AND NOT s1_cleared) OR
           (stage = 'stage_2' AND NOT s2_cleared) OR
           (stage = 'stage_3' AND NOT s3_cleared) OR
@@ -894,6 +899,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const reason = String(body.reason || '').trim();
       const value = String(body.value || '').trim();
       if (!col) throw new HttpError(400, 'Field is not eligible for controlled correction.');
+      if (col === 'mark_type' && !['Word', 'Device', 'Combined', 'Copyright', 'Unknown'].includes(value)) {
+        throw new HttpError(422, 'Select Word, Device, Combined, Copyright or Unknown.');
+      }
       if (reason.length < 8) throw new HttpError(422, 'Audit reason must be at least 8 characters.');
 
       const updated = await withTransaction(async (client) => {
@@ -1064,6 +1072,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const caseRes = await client.query('SELECT * FROM cases WHERE id = $1 FOR UPDATE', [caseId]);
         if (caseRes.rows.length === 0) throw new HttpError(404, 'Case not found.');
         const caseRow = caseRes.rows[0];
+        if (caseRow.financials_verified === false) throw new HttpError(422, 'Imported case finances must be reconciled before posting ledger entries.');
         const status = ['pending', 'partial', 'cleared', 'void'].includes(String(body.status))
           ? String(body.status)
           : entryKind === 'receipt' || entryKind === 'disbursement'

@@ -55,6 +55,7 @@ export interface DashboardSummary {
   blockedCases: number;
   clientPaid: number;
   clientOutstanding: number;
+  unreconciledCases: number;
   activeOppositions: number;
   suggestedMatches: number;
   stageCounts: Array<{ stage: string; count: number }>;

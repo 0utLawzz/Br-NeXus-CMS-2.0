@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { assertStageTransitionAllowed, mapCaseRow } from '../api/_lib/mappers.ts';
+import { checkStageTransitionGate, computeCaseFinancialsFromLedger } from '../src/lib/workflow.ts';
+const base = {stage:'stage_1',s1_cleared:true,s2_cleared:false,s3_cleared:false,s4_cleared:false,delivery_cleared:false,delivery_confirmed:false};
+assert.throws(()=>assertStageTransitionAllowed({...base,financials_verified:false},'stage_2'),/unreconciled/);
+assert.doesNotThrow(()=>assertStageTransitionAllowed({...base,financials_verified:true},'stage_2'));
+assert.doesNotThrow(()=>assertStageTransitionAllowed({...base,financials_verified:false},'stopped','Source status stopped'));
+const c={id:'synthetic',stage:'stage_1',s1Fee:100,s1Cleared:true,financialsVerified:false};
+assert.equal(checkStageTransitionGate(c,'stage_2').allowed,false);
+assert.equal(checkStageTransitionGate({...c,financialsVerified:true},'stage_2').allowed,true);
+const receipts=[{caseId:'synthetic',ledgerType:'client',category:'S1',entryKind:'receipt',status:'cleared',amount:100}];
+assert.equal(computeCaseFinancialsFromLedger(c,receipts).s1Cleared,false);
+assert.equal(computeCaseFinancialsFromLedger({...c,financialsVerified:true},receipts).s1Cleared,true);
+const row=mapCaseRow({id:'synthetic',mark_type:'Unknown',financials_verified:false,drive_folder_id:'VerifiedFolder'});
+assert.equal(row.markType,'Unknown');assert.equal(row.financialsVerified,false);assert.equal(row.driveFolderId,'VerifiedFolder');
+console.log('10/10 import guard assertions passed');

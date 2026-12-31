@@ -103,6 +103,7 @@ export function resolveStageSubStage(stage: CaseStage, value = '', deliveryConfi
 export function assertStageTransitionAllowed(
   prev: {
     stage: string;
+    financials_verified?: boolean;
     s1_cleared: boolean;
     s2_cleared: boolean;
     s3_cleared: boolean;
@@ -121,6 +122,9 @@ export function assertStageTransitionAllowed(
       throw new HttpError(422, 'Stopping a case requires a reason of at least 5 characters.');
     }
     return;
+  }
+  if (prev.financials_verified === false) {
+    throw new HttpError(422, 'Imported case has unreconciled ledger balances and fees. Verify finances before advancing.');
   }
   const curIdx = STAGE_ORDER.indexOf(prev.stage as CaseStage);
   const nextIdx = STAGE_ORDER.indexOf(targetStage);
@@ -200,6 +204,8 @@ export function mapCaseRow(r: Record<string, unknown>) {
     journalDate: dateStr(r.journal_date),
     journalPage: String(r.journal_page || ''),
     tags: Array.isArray(r.tags) ? r.tags.map(String) : [],
+    driveFolderId: String(r.drive_folder_id || ''),
+    financialsVerified: r.financials_verified !== false,
     s1Fee: Number(r.s1_fee || 0),
     s1Paid: Number(r.s1_paid || 0),
     s1Cleared: Boolean(r.s1_cleared),
@@ -247,6 +253,7 @@ export function mapClientRow(r: Record<string, unknown>) {
     city: String(r.city || ''),
     country: String(r.country || ''),
     address: String(r.address || ''),
+    driveFolderId: String(r.drive_folder_id || ''),
     notes: String(r.notes || ''),
     ownerId: String(r.owner_id),
     createdAt: iso(r.created_at),

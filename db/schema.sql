@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS clients (
   city          TEXT NOT NULL DEFAULT '',
   country       TEXT NOT NULL DEFAULT '',
   address       TEXT NOT NULL DEFAULT '',
+  drive_folder_id TEXT NOT NULL DEFAULT '',
   notes         TEXT NOT NULL DEFAULT '',
   owner_id      TEXT NOT NULL REFERENCES users(uid) ON UPDATE CASCADE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS cases (
   case_ref              TEXT NOT NULL UNIQUE,
   tm_number             TEXT NOT NULL DEFAULT '',
   mark_name             TEXT NOT NULL,
-  mark_type             TEXT NOT NULL DEFAULT 'Word' CHECK (mark_type IN ('Word', 'Device', 'Combined', 'Copyright')),
+  mark_type             TEXT NOT NULL DEFAULT 'Word' CHECK (mark_type IN ('Word', 'Device', 'Combined', 'Copyright', 'Unknown')),
   nice_class            TEXT NOT NULL DEFAULT '',
   city                  TEXT NOT NULL DEFAULT '',
   jurisdiction          TEXT NOT NULL DEFAULT 'Pakistan IPO',
@@ -71,6 +72,11 @@ CREATE TABLE IF NOT EXISTS cases (
   journal_date          DATE,
   journal_page          TEXT NOT NULL DEFAULT '',
   tags                  TEXT[] NOT NULL DEFAULT '{}',
+
+  drive_folder_id       TEXT NOT NULL DEFAULT '',
+  source_master_row     INTEGER,
+  source_record_id      TEXT NOT NULL DEFAULT '',
+  financials_verified   BOOLEAN NOT NULL DEFAULT TRUE,
 
   -- Payment gate totals synchronized transactionally from client ledger
   s1_fee                NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (s1_fee >= 0),
@@ -116,6 +122,7 @@ CREATE TABLE IF NOT EXISTS cases (
 
   CONSTRAINT chk_case_ref_format CHECK (case_ref ~ '^[A-Za-z0-9_-]{3,60}$'),
   CONSTRAINT chk_stopped_reason CHECK (stage <> 'stopped' OR char_length(btrim(stopped_reason)) >= 5),
+  CONSTRAINT chk_import_financials_pending CHECK (financials_verified OR NOT (s1_cleared OR s2_cleared OR s3_cleared OR s4_cleared OR delivery_cleared)),
   CONSTRAINT chk_completed_gate CHECK (
     stage <> 'completed' OR (s4_cleared AND delivery_cleared AND delivery_confirmed)
   ),

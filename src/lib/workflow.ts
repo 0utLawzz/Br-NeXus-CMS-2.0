@@ -223,6 +223,9 @@ export function checkStageTransitionGate(caseItem: CaseRecord, targetStage: Case
     return { allowed: true };
   }
 
+  if (caseItem.financialsVerified === false) {
+    return { allowed: false, reason: 'Imported case ledger and fees are not reconciled. Verify the financial records before advancing.' };
+  }
   const currentIdx = STAGE_ORDER.indexOf(caseItem.stage);
   const targetIdx = STAGE_ORDER.indexOf(targetStage);
   if (targetIdx !== currentIdx + 1) {
@@ -302,7 +305,7 @@ export function computeCaseFinancialsFromLedger(caseItem: CaseRecord, entries: L
     const requested = sumCat(cat, 'request');
     const fee = requested > 0 ? requested : fallbackFee;
     const paid = sumCat(cat, 'receipt');
-    const cleared = fee > 0 ? paid >= fee : paid > 0;
+    const cleared = caseItem.financialsVerified !== false && (fee > 0 ? paid >= fee : paid > 0);
     return { fee, paid, cleared };
   };
 
@@ -355,6 +358,7 @@ export function formatShortDate(dateStr?: string): string {
 }
 
 export function getPaymentSummaryStatus(c: CaseRecord): 'cleared' | 'pending' | 'blocked' {
+  if (c.financialsVerified === false) return 'blocked';
   if (c.stage === 'completed') return 'cleared';
   if (c.stage === 'stage_1' && !c.s1Cleared) return 'blocked';
   if (c.stage === 'stage_2' && !c.s2Cleared) return 'blocked';
