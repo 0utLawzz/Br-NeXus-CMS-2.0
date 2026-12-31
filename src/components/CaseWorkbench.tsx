@@ -483,7 +483,7 @@ export function CaseWorkbench({
                         <button
                           key={sub.key}
                           type="button"
-                          disabled={!canEditCase || busy}
+                          disabled={!canEditCase || busy || (sub.key === 'certificate_delivered' && !caseItem.deliveryConfirmed)}
                           onClick={() =>
                             runAction(
                               () => updateCaseSubStage(caseItem, sub.key as CaseSubStage, profile),
@@ -1277,7 +1277,7 @@ export function CaseWorkbench({
                   <div className="flex flex-wrap justify-end gap-3 pt-2">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || caseItem.stage !== 'stage_4'}
                       onClick={() =>
                         runAction(
                           () =>
@@ -1295,7 +1295,7 @@ export function CaseWorkbench({
                     </button>
                     <button
                       type="button"
-                      disabled={busy || caseItem.deliveryConfirmed}
+                      disabled={busy || caseItem.deliveryConfirmed || caseItem.stage !== 'stage_4'}
                       onClick={() =>
                         runAction(
                           () =>

@@ -95,7 +95,7 @@ export function DashboardView({
   const suggestedMatches = journals.filter((j) => j.matchStatus === 'suggested');
 
   const clientPaid = ledger
-    .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status !== 'void')
+    .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status === 'cleared')
     .reduce((sum, l) => sum + l.amount, 0);
   const clientOutstanding = cases.reduce((sum, c) => {
     if (c.stage === 'stopped') return sum;

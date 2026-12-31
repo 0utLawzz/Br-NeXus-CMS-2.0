@@ -78,6 +78,28 @@ export function normalizeTmDigits(val?: string | null): string {
   return (val || '').replace(/\D/g, '');
 }
 
+const STAGE_SUBSTAGES: Record<CaseStage, readonly string[]> = {
+  stage_1: ['application_filed', 'examination', 'acknowledgement'],
+  stage_2: ['assigned', 'hearing', 'accepted'],
+  stage_3: ['published', 'demand_note_received', 'demand_note_submitted'],
+  stage_4: ['cer_acknowledgement', 'certificate_received', 'certificate_dispatched', 'certificate_delivered'],
+  completed: ['completed'],
+  stopped: ['stopped'],
+};
+
+export function resolveStageSubStage(stage: CaseStage, value = '', deliveryConfirmed = false): string {
+  const allowed = STAGE_SUBSTAGES[stage];
+  if (!allowed) throw new HttpError(422, 'Invalid case stage.');
+  const next = value || allowed[0];
+  if (!allowed.includes(next)) {
+    throw new HttpError(422, 'Sub-stage does not belong to the current case stage.');
+  }
+  if (next === 'certificate_delivered' && !deliveryConfirmed) {
+    throw new HttpError(422, 'Confirm physical delivery before marking the certificate delivered.');
+  }
+  return next;
+}
+
 export function assertStageTransitionAllowed(
   prev: {
     stage: string;

@@ -47,7 +47,7 @@ export function FinanceView({
   const canUpload = ['admin', 'manager', 'associate'].includes(profile.role);
 
   const clientReceipts = ledger
-    .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status !== 'void')
+    .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status === 'cleared')
     .reduce((s, l) => s + l.amount, 0);
 
   const outstandingCases = cases
