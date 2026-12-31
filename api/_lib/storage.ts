@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { PoolClient } from '@neondatabase/serverless';
-import { HttpError } from './http';
+import { HttpError } from './http.js';
 
 export interface ObjectStorageConfig {
   endpoint: string;

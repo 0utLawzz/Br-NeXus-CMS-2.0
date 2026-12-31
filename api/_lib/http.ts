@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { UserRole } from '../../src/types/cms';
+import type { UserRole } from '../../src/types/cms.js';
 
 export interface AuthUser {
   id: string;

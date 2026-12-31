@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import type { CaseStage } from '../../src/types/cms';
-import { HttpError } from './http';
+import type { CaseStage } from '../../src/types/cms.js';
+import { HttpError } from './http.js';
 
 export const STAGE_ORDER: CaseStage[] = ['stage_1', 'stage_2', 'stage_3', 'stage_4', 'completed'];
 

@@ -1,8 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { UserRole } from '../../src/types/cms';
-import { getSql } from './db';
-import { HttpError, type AuthUser } from './http';
+import type { UserRole } from '../../src/types/cms.js';
+import { getSql } from './db.js';
+import { HttpError, type AuthUser } from './http.js';
 
 const GOOGLE_JWKS = createRemoteJWKSet(
   new URL('https://www.googleapis.com/oauth2/v3/certs')
