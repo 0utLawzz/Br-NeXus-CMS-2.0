@@ -109,7 +109,7 @@ export function PartiesView({
         {clients.map((cl) => {
           const clCases = cases.filter((c) => c.clientId === cl.id);
           const paid = ledger
-            .filter((l) => l.ledgerType === 'client' && l.partyId === cl.id && l.entryKind === 'receipt')
+            .filter((l) => l.ledgerType === 'client' && l.partyId === cl.id && l.entryKind === 'receipt' && l.status === 'cleared')
             .reduce((s, l) => s + l.amount, 0);
           return (
             <div key={cl.id} className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] space-y-3">

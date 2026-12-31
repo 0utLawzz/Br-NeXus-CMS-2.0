@@ -20,6 +20,7 @@ import {
   asNonNegNumber,
   asNullableDate,
   assertStageTransitionAllowed,
+  resolveStageSubStage,
   dateStr,
   generateId,
   isSafeHttpUrl,
@@ -122,6 +123,20 @@ async function writeAudit(
   );
 }
 
+async function ensureUniqueTmNumber(client: PoolClient, tmNumber: string, excludeCaseId: string | null = null) {
+  const digits = normalizeTmDigits(tmNumber);
+  if (digits.length < 4) return;
+  // Same normalized number shares one transaction-scoped lock, including corrections.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [digits]);
+  const existing = await client.query(
+    "SELECT case_ref, tm_number FROM cases WHERE regexp_replace(tm_number, '\\D', '', 'g') = $1 AND ($2::text IS NULL OR id <> $2) LIMIT 1",
+    [digits, excludeCaseId]
+  );
+  if (existing.rows.length > 0) {
+    throw new HttpError(409, `TM/CPR number matches existing case ${existing.rows[0].case_ref} (${existing.rows[0].tm_number}).`);
+  }
+}
+
 async function recomputeAndSyncCaseFinancials(
   client: PoolClient,
   caseId: string,
@@ -135,6 +150,7 @@ async function recomputeAndSyncCaseFinancials(
     `SELECT category, entry_kind, COALESCE(SUM(amount), 0) AS total
      FROM ledger_entries
      WHERE case_id = $1 AND ledger_type = 'client' AND status <> 'void'
+       AND (entry_kind <> 'receipt' OR status = 'cleared')
      GROUP BY category, entry_kind`,
     [caseId]
   );
@@ -332,7 +348,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
               (stage = 'stage_4' AND (NOT s4_cleared OR NOT delivery_cleared))
             ) AS blocked_cases,
             (SELECT COALESCE(SUM(amount), 0) FROM ledger_entries
-              WHERE ledger_type = 'client' AND entry_kind = 'receipt' AND status <> 'void') AS client_paid,
+              WHERE ledger_type = 'client' AND entry_kind = 'receipt' AND status = 'cleared') AS client_paid,
             (SELECT COALESCE(SUM(GREATEST(0,
               (s1_fee + s2_fee + s3_fee + s4_fee + delivery_fee) -
               (s1_paid + s2_paid + s3_paid + s4_paid + delivery_paid)
@@ -582,20 +598,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       if (!isValidId(clientId)) throw new HttpError(400, 'Valid clientId is required.');
 
       const created = await withTransaction(async (client) => {
-        // Prevent digits-only duplicate TM/CPR numbers
-        const digits = normalizeTmDigits(tmNumber);
-        if (digits.length >= 4) {
-          const dupTm = await client.query(
-            `SELECT case_ref, tm_number FROM cases WHERE regexp_replace(tm_number, '\\D', '', 'g') = $1 LIMIT 1`,
-            [digits]
-          );
-          if (dupTm.rows.length > 0) {
-            throw new HttpError(
-              409,
-              `TM/CPR number matches existing case ${dupTm.rows[0].case_ref} (${dupTm.rows[0].tm_number}).`
-            );
-          }
-        }
+        await ensureUniqueTmNumber(client, tmNumber);
 
         const cRes = await client.query('SELECT id, name, company_name, client_code FROM clients WHERE id = $1', [clientId]);
         if (cRes.rows.length === 0) throw new HttpError(404, 'Client not found.');
@@ -730,13 +733,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const prevRes = await client.query('SELECT * FROM cases WHERE id = $1 FOR UPDATE', [caseId]);
         if (prevRes.rows.length === 0) throw new HttpError(404, 'Case not found.');
         const prev = prevRes.rows[0];
-        const effectivePrev =
-          body.deliveryConfirmed === true
-            ? { ...prev, delivery_confirmed: true }
-            : prev;
-        assertStageTransitionAllowed(effectivePrev, targetStage, stoppedReason);
-
-        const nextSub = targetSubStage || targetStage;
+        // A transition request cannot fabricate the prior delivery-confirmation flag.
+        assertStageTransitionAllowed(prev, targetStage, stoppedReason);
+        const nextSub = resolveStageSubStage(targetStage, targetSubStage, Boolean(prev.delivery_confirmed));
         const resRow = await client.query(
           `UPDATE cases SET
             stage = $2,
@@ -796,6 +795,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         if (prev.stage === 'completed' || prev.stage === 'stopped') {
           throw new HttpError(409, 'Case is locked in a terminal state.');
         }
+        resolveStageSubStage(prev.stage as CaseStage, subStage, Boolean(prev.delivery_confirmed));
         const resRow = await client.query(
           `UPDATE cases SET sub_stage = $2, updated_by = $3, updated_at = NOW() WHERE id = $1 RETURNING *`,
           [caseId, subStage, user.displayName]
@@ -831,8 +831,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         if (prev.stage === 'completed' || prev.stage === 'stopped') {
           throw new HttpError(409, 'Case is locked in a terminal state.');
         }
+        if (prev.stage !== 'stage_4') {
+          throw new HttpError(422, 'Certificate details and physical delivery are only available in Stage 4.');
+        }
         const confirmDelivery = body.deliveryConfirmed === true;
         const explicitSubStage = body.subStage ? String(body.subStage).trim() : null;
+        if (explicitSubStage) {
+          resolveStageSubStage('stage_4', explicitSubStage, confirmDelivery || Boolean(prev.delivery_confirmed));
+          if (confirmDelivery && explicitSubStage !== 'certificate_delivered') {
+            throw new HttpError(422, 'Delivery confirmation requires certificate delivered status.');
+          }
+        }
         const resRow = await client.query(
           `UPDATE cases SET
             certificate_number = COALESCE($2, certificate_number),
@@ -892,6 +901,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         if (prevRes.rows.length === 0) throw new HttpError(404, 'Case not found.');
         const prev = prevRes.rows[0];
         const prevVal = String(prev[col] ?? '');
+        if (col === 'tm_number') await ensureUniqueTmNumber(client, value, caseId);
         const dbVal = col.endsWith('_date') || col.endsWith('_deadline') ? asNullableDate(value) : value;
 
         const resRow = await client.query(
@@ -1041,6 +1051,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         if (idempotencyKey) {
           const dup = await client.query('SELECT * FROM ledger_entries WHERE idempotency_key = $1', [idempotencyKey]);
           if (dup.rows.length > 0) {
+            const existing = dup.rows[0];
+            if (String(existing.case_id) !== caseId || String(existing.category) !== category ||
+                String(existing.entry_kind) !== entryKind || Number(existing.amount) !== amount) {
+              throw new HttpError(409, 'Idempotency key already belongs to a different ledger transaction.');
+            }
             const cRes = await client.query('SELECT * FROM cases WHERE id = $1', [dup.rows[0].case_id]);
             return { entry: dup.rows[0], caseRow: cRes.rows[0], replayed: true };
           }

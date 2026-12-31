@@ -252,7 +252,7 @@ export function AdminOpsView({
     ).sort((a, b) => b[1] - a[1]);
 
     const clientCollected = ledger
-      .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status !== 'void')
+      .filter((l) => l.ledgerType === 'client' && l.entryKind === 'receipt' && l.status === 'cleared')
       .reduce((s, l) => s + l.amount, 0);
     const clientOutstanding = cases
       .filter((c) => c.stage !== 'stopped')

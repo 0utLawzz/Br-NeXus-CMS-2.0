@@ -295,7 +295,7 @@ export function computeCaseFinancialsFromLedger(caseItem: CaseRecord, entries: L
   );
   const sumCat = (cat: string, kind: 'request' | 'receipt') =>
     caseClientEntries
-      .filter((e) => e.category === cat && e.entryKind === kind)
+      .filter((e) => e.category === cat && e.entryKind === kind && (kind !== 'receipt' || e.status === 'cleared'))
       .reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
 
   const calc = (cat: string, fallbackFee: number) => {
