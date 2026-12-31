@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import crypto from 'node:crypto';
 import type { PoolClient } from '@neondatabase/serverless';
-import type { CaseStage, UserRole } from '../src/types/cms';
-import { authenticateRequest, getGoogleClientId, requireRole } from './_lib/auth';
-import { getSql, withTransaction } from './_lib/db';
+import type { CaseStage, UserRole } from '../src/types/cms.js';
+import { authenticateRequest, getGoogleClientId, requireRole } from './_lib/auth.js';
+import { getSql, withTransaction } from './_lib/db.js';
 import {
   HttpError,
   getCorsHeaders,
@@ -13,7 +13,7 @@ import {
   sendError,
   sendJson,
   type AuthUser,
-} from './_lib/http';
+} from './_lib/http.js';
 import {
   ALLOWED_UPLOAD_MIME_TYPES,
   MAX_UPLOAD_BYTES,
@@ -39,14 +39,14 @@ import {
   normalizeTmDigits,
   safeExtFromMime,
   sanitizeFileName,
-} from './_lib/mappers';
+} from './_lib/mappers.js';
 import {
   deletePrivateObject,
   getPrivateObject,
   isObjectStorageConfigured,
   putPrivateObject,
   resolvePrivateStorageDbLabel,
-} from './_lib/storage';
+} from './_lib/storage.js';
 
 // Disable Vercel's default body parser so JSON & multipart FormData share raw stream handling.
 export const config = {
@@ -255,16 +255,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   try {
     // Public health check (no secrets)
     if (path === '/api/health' && method === 'GET') {
+      let dbConnected = false;
+      let schemaReady = false;
+      try {
+        const sql = getSql();
+        const result = await sql`
+          SELECT COUNT(*)::int = 12 AS ready
+          FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+            AND table_name IN ('users','clients','cases','case_plans','ledger_entries',
+              'documents','journals','oppositions','notifications','saved_views',
+              'system_settings','audit_logs')
+        `;
+        dbConnected = true;
+        schemaReady = result[0]?.ready === true;
+      } catch {
+        console.error('Nexus health check: database unavailable.');
+      }
+      const ready = dbConnected && schemaReady;
       sendJson(
         res,
         {
-          ok: true,
+          ok: ready,
           runtime: 'vercel-serverless',
           db: 'neon-postgres',
+          dbConnected,
+          schemaReady,
           storageConfigured: isObjectStorageConfigured(),
           googleAuthConfigured: Boolean(getGoogleClientId()),
         },
-        200,
+        ready ? 200 : 503,
         cors
       );
       return;
