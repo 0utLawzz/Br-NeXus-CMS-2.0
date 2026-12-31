@@ -19,15 +19,20 @@ import {
   MAX_UPLOAD_BYTES,
   asNonNegNumber,
   asNullableDate,
+  asNullableNonNegNumber,
   assertStageTransitionAllowed,
   resolveStageSubStage,
   dateStr,
+  extractDriveFolderId,
+  findExactTmClassMatch,
+  formatCaseSeriesRef,
   generateId,
   isSafeHttpUrl,
   isValidId,
   mapAuditRow,
   mapCasePlanRow,
   mapCaseRow,
+  mapClientPaymentRow,
   mapClientRow,
   mapDocumentRow,
   mapJournalRow,
@@ -37,8 +42,11 @@ import {
   mapSavedViewRow,
   mapSettingsRow,
   mapUserRow,
+  normalizeCaseSeries,
+  normalizeServiceGroup,
   normalizeTmDigits,
   safeExtFromMime,
+  sanitizeCustomRates,
   sanitizeFileName,
 } from './_lib/mappers.js';
 import {
@@ -217,44 +225,30 @@ function findBestMatchInRows(
   entry: { tmNumber: string; markName: string; niceClass: string; applicantName: string },
   rows: Record<string, unknown>[]
 ): { matchedCase: Record<string, unknown> | null; confidence: number } {
-  let best: Record<string, unknown> | null = null;
-  let score = 0;
+  return findExactTmClassMatch({ tmNumber: entry.tmNumber, niceClass: entry.niceClass }, rows);
+}
 
-  const normTmDigits = normalizeTmDigits(entry.tmNumber);
-  const normTmAlnum = entry.tmNumber.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  const normMark = entry.markName.trim().toLowerCase();
-  const normClass = entry.niceClass.trim();
-  const normApplicant = entry.applicantName.trim().toLowerCase();
-
-  for (const c of rows) {
-    let cur = 0;
-    const cTm = String(c.tm_number || '');
-    const cTmDigits = normalizeTmDigits(cTm);
-    const cTmAlnum = cTm.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-    const cMark = String(c.mark_name || '').trim().toLowerCase();
-    const cClass = String(c.nice_class || '').trim();
-    const cClient = String(c.client_name || '').toLowerCase();
-
-    if (
-      (normTmDigits.length >= 4 && cTmDigits && normTmDigits === cTmDigits) ||
-      (normTmAlnum && cTmAlnum && normTmAlnum === cTmAlnum)
-    ) {
-      cur = 100;
-    } else {
-      if (normMark && cMark === normMark) cur += 65;
-      else if (normMark && cMark.includes(normMark)) cur += 35;
-      if (normClass && cClass === normClass) cur += 15;
-      if (normApplicant && cClient.includes(normApplicant)) cur += 20;
-    }
-    if (cur > score) {
-      score = cur;
-      best = c;
+async function computeNextSeriesRef(
+  client: PoolClient,
+  series: 'A' | 'N' | 'X',
+  year: number
+): Promise<string> {
+  const prefix = `${series}-${year}-`;
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 17))', [prefix]);
+  const res = await client.query(
+    `SELECT case_ref FROM cases WHERE case_ref LIKE $1`,
+    [`${prefix}%`]
+  );
+  let maxSeq = 0;
+  for (const row of res.rows) {
+    const ref = String(row.case_ref || '');
+    const tail = ref.slice(prefix.length);
+    if (/^\d+$/.test(tail)) {
+      const n = Number(tail);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
     }
   }
-
-  return score >= 50
-    ? { matchedCase: best, confidence: Math.min(100, score) }
-    : { matchedCase: null, confidence: 0 };
+  return formatCaseSeriesRef(series, year, maxSeq + 1);
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -437,11 +431,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         throw new HttpError(400, 'Client code must be 2–40 letters, digits, hyphens, or underscores.');
       }
       const id = generateId('CLI');
+      const driveFolderId = extractDriveFolderId(body.driveFolderId);
+      const customServiceRates = sanitizeCustomRates(body.customServiceRates);
       const created = await withTransaction(async (client) => {
         const resRow = await client.query(
           `INSERT INTO clients (
-            id, client_code, name, company_name, email, phone, city, country, address, notes, owner_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            id, client_code, name, company_name, email, phone, city, country, address,
+            drive_folder_id, default_s1_fee, default_s2_fee, default_s3_fee, default_s4_fee,
+            default_delivery_fee, custom_service_rates, notes, owner_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18)
           RETURNING *`,
           [
             id,
@@ -453,6 +451,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             String(body.city || '').trim().slice(0, 100),
             String(body.country || '').trim().slice(0, 100),
             String(body.address || '').trim().slice(0, 400),
+            driveFolderId,
+            asNullableNonNegNumber(body.defaultS1Fee),
+            asNullableNonNegNumber(body.defaultS2Fee),
+            asNullableNonNegNumber(body.defaultS3Fee),
+            asNullableNonNegNumber(body.defaultS4Fee),
+            asNullableNonNegNumber(body.defaultDeliveryFee),
+            JSON.stringify(customServiceRates),
             String(body.notes || '').trim().slice(0, 1000),
             user.uid,
           ]
@@ -479,10 +484,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const prev = prevRes.rows[0];
         const nextName = body.name !== undefined ? String(body.name).trim() : String(prev.name);
         if (nextName.length < 2) throw new HttpError(400, 'Client name is required.');
+        const nextFolder =
+          body.driveFolderId !== undefined
+            ? extractDriveFolderId(body.driveFolderId)
+            : String(prev.drive_folder_id || '');
+        const nextRates =
+          body.customServiceRates !== undefined
+            ? sanitizeCustomRates(body.customServiceRates)
+            : sanitizeCustomRates(prev.custom_service_rates);
         const resRow = await client.query(
           `UPDATE clients SET
             name = $2, company_name = $3, email = $4, phone = $5,
-            city = $6, country = $7, address = $8, notes = $9, updated_at = NOW()
+            city = $6, country = $7, address = $8, drive_folder_id = $9,
+            default_s1_fee = $10, default_s2_fee = $11, default_s3_fee = $12,
+            default_s4_fee = $13, default_delivery_fee = $14,
+            custom_service_rates = $15::jsonb, notes = $16, updated_at = NOW()
            WHERE id = $1 RETURNING *`,
           [
             clientId,
@@ -493,6 +509,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             String(body.city ?? prev.city ?? '').trim().slice(0, 100),
             String(body.country ?? prev.country ?? '').trim().slice(0, 100),
             String(body.address ?? prev.address ?? '').trim().slice(0, 400),
+            nextFolder,
+            body.defaultS1Fee !== undefined ? asNullableNonNegNumber(body.defaultS1Fee) : prev.default_s1_fee,
+            body.defaultS2Fee !== undefined ? asNullableNonNegNumber(body.defaultS2Fee) : prev.default_s2_fee,
+            body.defaultS3Fee !== undefined ? asNullableNonNegNumber(body.defaultS3Fee) : prev.default_s3_fee,
+            body.defaultS4Fee !== undefined ? asNullableNonNegNumber(body.defaultS4Fee) : prev.default_s4_fee,
+            body.defaultDeliveryFee !== undefined ? asNullableNonNegNumber(body.defaultDeliveryFee) : prev.default_delivery_fee,
+            JSON.stringify(nextRates),
             String(body.notes ?? prev.notes ?? '').trim().slice(0, 1000),
           ]
         );
@@ -589,26 +612,64 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return;
     }
 
+    // Collision-safe A/N/X reference generator preview
+    if (path === '/api/cases/next-ref' && method === 'GET') {
+      requireRole(user, EDITORS);
+      const series = normalizeCaseSeries(url.searchParams.get('series'));
+      const year = new Date().getFullYear();
+      const nextRef = await withTransaction((client) => computeNextSeriesRef(client, series, year));
+      sendJson(res, { series, year, caseRef: nextRef }, 200, cors);
+      return;
+    }
+
     if (path === '/api/cases' && method === 'POST') {
       requireRole(user, EDITORS);
       const body = await readJsonBody(req);
-      const caseRef = String(body.caseRef || '').trim().replace(/[^a-zA-Z0-9_-]/g, '-').toUpperCase();
+      const rawCaseRef = String(body.caseRef || '').trim().replace(/[^a-zA-Z0-9_-]/g, '-').toUpperCase();
+      const caseSeries = normalizeCaseSeries(body.caseSeries);
+      const serviceGroup = normalizeServiceGroup(body.serviceGroup);
       const markName = String(body.markName || '').trim();
       const clientId = String(body.clientId || '').trim();
       const tmNumber = String(body.tmNumber || '').trim().slice(0, 80);
-      if (!/^[A-Za-z0-9_-]{3,60}$/.test(caseRef)) {
-        throw new HttpError(400, 'Valid unique caseRef (3–60 chars) is required.');
-      }
+      const rawIdem = req.headers['idempotency-key'];
+      const idempotencyKey =
+        (typeof rawIdem === 'string' ? rawIdem : String(body.idempotencyKey || '')).trim().slice(0, 128) || null;
       if (!markName) throw new HttpError(400, 'Mark name is required.');
       if (!isValidId(clientId)) throw new HttpError(400, 'Valid clientId is required.');
 
-      const created = await withTransaction(async (client) => {
+      const result = await withTransaction(async (client) => {
+        if (idempotencyKey) {
+          const dup = await client.query('SELECT * FROM cases WHERE idempotency_key = $1', [idempotencyKey]);
+          if (dup.rows.length > 0) {
+            return { row: dup.rows[0], replayed: true };
+          }
+        }
+
         await ensureUniqueTmNumber(client, tmNumber);
 
-        const cRes = await client.query('SELECT id, name, company_name, client_code FROM clients WHERE id = $1', [clientId]);
+        const cRes = await client.query(
+          'SELECT id, name, company_name, client_code, drive_folder_id FROM clients WHERE id = $1',
+          [clientId]
+        );
         if (cRes.rows.length === 0) throw new HttpError(404, 'Client not found.');
         const cl = cRes.rows[0];
         const clientLabel = String(cl.company_name || cl.name);
+
+        let caseRef = rawCaseRef;
+        if (!caseRef) {
+          caseRef = await computeNextSeriesRef(client, caseSeries, new Date().getFullYear());
+        } else {
+          if (!/^[A-Za-z0-9_-]{3,60}$/.test(caseRef)) {
+            throw new HttpError(400, 'Valid unique caseRef (3–60 chars) is required.');
+          }
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 19))', [caseRef]);
+          const refDup = await client.query('SELECT id FROM cases WHERE LOWER(case_ref) = LOWER($1) LIMIT 1', [caseRef]);
+          if (refDup.rows.length > 0) {
+            throw new HttpError(409, `Case reference ${caseRef} already exists. Generate a new ${caseSeries}-series reference.`);
+          }
+        }
+
+        const driveFolderId = extractDriveFolderId(body.driveFolderId || cl.drive_folder_id || '');
         const id = generateId('CASE');
         const tags = Array.isArray(body.tags)
           ? body.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 10)
@@ -621,14 +682,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             id, case_ref, tm_number, mark_name, mark_type, nice_class, city, jurisdiction,
             client_id, client_name, client_code, stage, sub_stage, priority,
             filing_date, internal_deadline, statutory_deadline, tags,
+            drive_folder_id, service_group, case_series, idempotency_key,
             s1_fee, s2_fee, s3_fee, s4_fee, delivery_fee,
             rec_fee, case_opening_fee, notes, owner_id, created_by, updated_by
           ) VALUES (
             $1,$2,$3,$4,$5,$6,$7,$8,
             $9,$10,$11,'stage_1','application_filed',$12,
             $13,$14,$15,$16,
-            $17,$18,$19,$20,$21,
-            0,0,$22,$23,$24,$24
+            $17,$18,$19,$20,
+            $21,$22,$23,$24,$25,
+            0,0,$26,$27,$28,$28
           ) RETURNING *`,
           [
             id,
@@ -647,6 +710,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             asNullableDate(body.internalDeadline),
             asNullableDate(body.statutoryDeadline),
             tags,
+            driveFolderId,
+            serviceGroup,
+            caseSeries,
+            idempotencyKey,
             s1Fee,
             asNonNegNumber(body.s2Fee),
             asNonNegNumber(body.s3Fee),
@@ -662,13 +729,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         if (s1Fee > 0) {
           await client.query(
             `INSERT INTO ledger_entries (
-              id, case_id, case_ref, ledger_type, category, entry_kind, amount, status,
+              id, case_id, case_ref, ledger_type, category, service_group, entry_kind, amount, status,
               party_id, party_name, reference_note, recorded_by, entry_date, owner_id
-            ) VALUES ($1,$2,$3,'client','S1','request',$4,'pending',$5,$6,$7,$8,$9,$10)`,
+            ) VALUES ($1,$2,$3,'client','S1',$4,'request',$5,'pending',$6,$7,$8,$9,$10,$11)`,
             [
               generateId('LED'),
               id,
               caseRef,
+              serviceGroup,
               s1Fee,
               clientId,
               clientLabel,
@@ -685,13 +753,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           caseRef,
           module: 'cases',
           action: 'CASE_CREATED',
-          summary: `Opened case ${caseRef} for "${markName}" at Stage 1 (Application Filed). REC/Opening fee: 0.`,
+          summary: `Opened ${serviceGroup} case ${caseRef} (Series ${caseSeries}) for "${markName}" at Stage 1. REC/Opening fee: 0.`,
         });
 
-        return inserted.rows[0];
+        return { row: inserted.rows[0], replayed: false };
       });
 
-      sendJson(res, mapCaseRow(created), 201, cors);
+      sendJson(res, mapCaseRow(result.row), result.replayed ? 200 : 201, cors);
       return;
     }
 
@@ -1080,18 +1148,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           : 'pending';
 
         const id = generateId('LED');
+        const serviceGroup = body.serviceGroup
+          ? normalizeServiceGroup(body.serviceGroup)
+          : normalizeServiceGroup(caseRow.service_group);
         const inserted = await client.query(
           `INSERT INTO ledger_entries (
-            id, case_id, case_ref, ledger_type, category, entry_kind, amount, status,
+            id, case_id, case_ref, ledger_type, category, service_group, entry_kind, amount, status,
             receipt_number, payment_method, party_id, party_name, reference_note,
             recorded_by, entry_date, idempotency_key, owner_id
-          ) VALUES ($1,$2,$3,'client',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,CURRENT_DATE),$15,$16)
+          ) VALUES ($1,$2,$3,'client',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15,CURRENT_DATE),$16,$17)
           RETURNING *`,
           [
             id,
             caseId,
             String(caseRow.case_ref),
             category,
+            serviceGroup,
             entryKind,
             amount,
             status,
@@ -1156,6 +1228,206 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         return { entry: upd.rows[0], caseRow };
       });
       sendJson(res, { entry: mapLedgerRow(result.entry), caseItem: mapCaseRow(result.caseRow) }, 200, cors);
+      return;
+    }
+
+    // ---- MULTI-CASE CLIENT PAYMENTS & EXPLICIT ALLOCATIONS ----
+    if (path === '/api/payments' && method === 'GET') {
+      const { page, limit, offset } = parsePagination(url, 50, 200);
+      const clientId = (url.searchParams.get('clientId') || '').trim();
+      const [countRows, paymentRows] = await Promise.all([
+        clientId
+          ? sql`SELECT COUNT(*)::int AS total FROM client_payments WHERE client_id = ${clientId}`
+          : sql`SELECT COUNT(*)::int AS total FROM client_payments`,
+        clientId
+          ? sql`SELECT * FROM client_payments WHERE client_id = ${clientId} ORDER BY created_at DESC, id ASC LIMIT ${limit} OFFSET ${offset}`
+          : sql`SELECT * FROM client_payments ORDER BY created_at DESC, id ASC LIMIT ${limit} OFFSET ${offset}`,
+      ]);
+      const paymentIds = paymentRows.map((p) => String(p.id));
+      const allocMap = new Map<string, Array<Record<string, unknown>>>();
+      if (paymentIds.length > 0) {
+        const allocRows = await sql`
+          SELECT * FROM payment_allocations WHERE payment_id = ANY(${paymentIds}::text[]) ORDER BY created_at ASC
+        `;
+        for (const a of allocRows) {
+          const pid = String(a.payment_id);
+          const arr = allocMap.get(pid) || [];
+          arr.push(a);
+          allocMap.set(pid, arr);
+        }
+      }
+      const total = Number(countRows[0]?.total || 0);
+      sendJson(
+        res,
+        {
+          items: paymentRows.map((p) => mapClientPaymentRow(p, allocMap.get(String(p.id)) || [])),
+          total,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+        200,
+        cors
+      );
+      return;
+    }
+
+    if (path === '/api/payments/allocate' && method === 'POST') {
+      requireRole(user, FINANCE);
+      const body = await readJsonBody(req);
+      const clientId = String(body.clientId || '').trim();
+      const totalAmount = asNonNegNumber(body.amount, 0);
+      const receiptNumber = String(body.receiptNumber || '').trim().slice(0, 80);
+      const paymentMethod = String(body.paymentMethod || '').trim().slice(0, 80);
+      const paymentDate = asNullableDate(body.paymentDate) || new Date().toISOString().slice(0, 10);
+      const referenceNote = String(body.referenceNote || '').trim().slice(0, 600);
+      const rawIdem = req.headers['idempotency-key'];
+      const idempotencyKey =
+        (typeof rawIdem === 'string' ? rawIdem : String(body.idempotencyKey || '')).trim().slice(0, 128) || null;
+      const rawAllocs = Array.isArray(body.allocations) ? body.allocations : [];
+
+      if (!isValidId(clientId)) throw new HttpError(400, 'Valid clientId is required.');
+      if (totalAmount <= 0) throw new HttpError(400, 'Payment amount must be greater than zero.');
+
+      const normalizedAllocs: Array<{ caseId: string; category: string; amount: number }> = [];
+      for (const item of rawAllocs) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const cid = String(rec.caseId || '').trim();
+        const cat = String(rec.category || 'OTHER').trim().toUpperCase();
+        const amt = asNonNegNumber(rec.amount, 0);
+        if (!isValidId(cid)) throw new HttpError(400, 'Each allocation must specify a valid caseId.');
+        if (!['S1', 'S2', 'S3', 'S4', 'DELIVERY', 'OTHER'].includes(cat)) {
+          throw new HttpError(400, `Invalid allocation category: ${cat}`);
+        }
+        if (amt <= 0) throw new HttpError(400, 'Each allocation amount must be greater than zero.');
+        normalizedAllocs.push({ caseId: cid, category: cat, amount: amt });
+      }
+
+      const allocatedTotal = Math.round(normalizedAllocs.reduce((acc, a) => acc + a.amount, 0) * 100) / 100;
+      if (allocatedTotal > totalAmount) {
+        throw new HttpError(422, 'Total allocations cannot exceed the received payment amount.');
+      }
+      const unappliedAmount = Math.round((totalAmount - allocatedTotal) * 100) / 100;
+
+      const result = await withTransaction(async (client) => {
+        if (idempotencyKey) {
+          const dup = await client.query('SELECT * FROM client_payments WHERE idempotency_key = $1', [idempotencyKey]);
+          if (dup.rows.length > 0) {
+            const existingPay = dup.rows[0];
+            if (String(existingPay.client_id) !== clientId || Number(existingPay.amount) !== totalAmount) {
+              throw new HttpError(409, 'Idempotency key already belongs to a different client payment.');
+            }
+            const allocs = await client.query('SELECT * FROM payment_allocations WHERE payment_id = $1 ORDER BY created_at ASC', [existingPay.id]);
+            return { payment: existingPay, allocations: allocs.rows, replayed: true };
+          }
+        }
+
+        const clRes = await client.query('SELECT id, name, company_name FROM clients WHERE id = $1', [clientId]);
+        if (clRes.rows.length === 0) throw new HttpError(404, 'Client not found.');
+        const clientName = String(clRes.rows[0].company_name || clRes.rows[0].name);
+
+        const paymentId = generateId('PAY');
+        const payRes = await client.query(
+          `INSERT INTO client_payments (
+            id, client_id, client_name, receipt_number, amount, allocated_amount, unapplied_amount,
+            payment_method, payment_date, reference_note, status, idempotency_key, recorded_by, owner_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'cleared',$11,$12,$13)
+          RETURNING *`,
+          [
+            paymentId,
+            clientId,
+            clientName,
+            receiptNumber,
+            totalAmount,
+            allocatedTotal,
+            unappliedAmount,
+            paymentMethod,
+            paymentDate,
+            referenceNote,
+            idempotencyKey,
+            user.displayName,
+            user.uid,
+          ]
+        );
+
+        const createdAllocs: Array<Record<string, unknown>> = [];
+        const touchedCases = new Set<string>();
+        for (let i = 0; i < normalizedAllocs.length; i += 1) {
+          const alloc = normalizedAllocs[i];
+          const cRes = await client.query('SELECT * FROM cases WHERE id = $1 FOR UPDATE', [alloc.caseId]);
+          if (cRes.rows.length === 0) throw new HttpError(404, `Allocated case ${alloc.caseId} not found.`);
+          const cRow = cRes.rows[0];
+          if (String(cRow.client_id) !== clientId) {
+            throw new HttpError(422, `Case ${cRow.case_ref} does not belong to the selected client.`);
+          }
+          if (cRow.financials_verified === false) {
+            throw new HttpError(422, `Case ${cRow.case_ref} finances must be reconciled before allocating payments.`);
+          }
+          const svcGroup = normalizeServiceGroup(cRow.service_group);
+          const ledgerId = generateId('LED');
+          const allocReceipt = receiptNumber ? `${receiptNumber}-A${i + 1}` : '';
+          await client.query(
+            `INSERT INTO ledger_entries (
+              id, case_id, case_ref, ledger_type, category, service_group, entry_kind, amount, status,
+              receipt_number, payment_method, party_id, party_name, reference_note,
+              recorded_by, entry_date, owner_id
+            ) VALUES ($1,$2,$3,'client',$4,$5,'receipt',$6,'cleared',$7,$8,$9,$10,$11,$12,$13,$14)`,
+            [
+              ledgerId,
+              alloc.caseId,
+              String(cRow.case_ref),
+              alloc.category,
+              svcGroup,
+              alloc.amount,
+              allocReceipt,
+              paymentMethod,
+              clientId,
+              clientName,
+              `Allocated from receipt ${receiptNumber || paymentId}${referenceNote ? ` · ${referenceNote}` : ''}`,
+              user.displayName,
+              paymentDate,
+              user.uid,
+            ]
+          );
+          const aRes = await client.query(
+            `INSERT INTO payment_allocations (
+              id, payment_id, case_id, case_ref, category, service_group, amount, ledger_entry_id
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+            [
+              generateId('PAL'),
+              paymentId,
+              alloc.caseId,
+              String(cRow.case_ref),
+              alloc.category,
+              svcGroup,
+              alloc.amount,
+              ledgerId,
+            ]
+          );
+          createdAllocs.push(aRes.rows[0]);
+          touchedCases.add(alloc.caseId);
+        }
+
+        for (const cid of touchedCases) {
+          await recomputeAndSyncCaseFinancials(client, cid, user.displayName);
+        }
+
+        await writeAudit(client, user, {
+          module: 'ledger',
+          action: 'CLIENT_PAYMENT_ALLOCATED',
+          summary: `Recorded payment ${receiptNumber || paymentId} (${totalAmount.toLocaleString()}) for ${clientName}: allocated ${allocatedTotal.toLocaleString()} across ${normalizedAllocs.length} line(s), unapplied credit ${unappliedAmount.toLocaleString()}.`,
+        });
+
+        return { payment: payRes.rows[0], allocations: createdAllocs, replayed: false };
+      });
+
+      sendJson(
+        res,
+        { payment: mapClientPaymentRow(result.payment, result.allocations), replayed: result.replayed },
+        result.replayed ? 200 : 201,
+        cors
+      );
       return;
     }
 
@@ -1287,11 +1559,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const cRes = await client.query('SELECT case_ref, stage, sub_stage FROM cases WHERE id = $1', [caseId]);
         if (cRes.rows.length === 0) throw new HttpError(404, 'Case not found.');
         const c = cRes.rows[0];
+        const rawTemplate = String(body.templateCode || '').trim().toUpperCase();
+        const templateCode = rawTemplate === 'TM-1' || rawTemplate === 'TM-48' ? rawTemplate : '';
         const resRow = await client.query(
           `INSERT INTO documents (
             id, case_id, case_ref, stage, sub_stage, category, file_name,
-            mime_type, file_size, storage_backend, external_url, notes, uploaded_by, owner_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'external',$10,$11,$12,$13)
+            mime_type, file_size, storage_backend, external_url, template_code, notes, uploaded_by, owner_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'external',$10,$11,$12,$13,$14)
           RETURNING *`,
           [
             generateId('DOC'),
@@ -1304,6 +1578,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             String(body.mimeType || '').trim().slice(0, 120) || 'application/octet-stream',
             asNonNegNumber(body.fileSize, 0),
             externalUrl,
+            templateCode,
             String(body.notes || '').trim().slice(0, 600),
             user.displayName,
             user.uid,

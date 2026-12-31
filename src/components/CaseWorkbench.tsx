@@ -64,6 +64,7 @@ import {
   triggerAuthenticatedDownload,
 } from './FileUploadField';
 import { DOC_CATEGORIES, formatBytes } from '../lib/uploadUtils';
+import { TmTemplateModal, type TmTemplateCode } from './TmTemplateModal';
 import { playSfx } from '../lib/sfx';
 
 interface CaseWorkbenchProps {
@@ -136,8 +137,9 @@ export function CaseWorkbench({
   const [certDocCat, setCertDocCat] = useState<'Registration Certificate' | 'Courier Receipt'>('Registration Certificate');
   const [certDocUpload, setCertDocUpload] = useState<PendingUploadValue>(EMPTY_UPLOAD);
 
-  // Lightbox preview
+  // Lightbox preview & TM template modal
   const [previewDoc, setPreviewDoc] = useState<CaseDocument | null>(null);
+  const [templateMode, setTemplateMode] = useState<TmTemplateCode | null>(null);
 
   // Certificate & Dispatch form
   const [certNo, setCertNo] = useState(caseItem.certificateNumber || '');
@@ -260,6 +262,15 @@ export function CaseWorkbench({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTemplateMode('TM-1')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors cursor-pointer"
+              title="Open pre-filled TM-1 / TM-48 templates"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              TM-1 / 48
+            </button>
             <button
               type="button"
               onClick={onPrint}
@@ -1429,6 +1440,14 @@ export function CaseWorkbench({
       </div>
 
       <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+      {templateMode && (
+        <TmTemplateModal
+          initialTemplate={templateMode}
+          caseData={caseItem}
+          settings={settings}
+          onClose={() => setTemplateMode(null)}
+        />
+      )}
     </div>
   );
 }

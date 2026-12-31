@@ -78,6 +78,83 @@ export function normalizeTmDigits(val?: string | null): string {
   return (val || '').replace(/\D/g, '');
 }
 
+export const SERVICE_GROUPS = ['Trademark', 'Copyright', 'NTN/Tax', 'Company/SECP', 'Other'] as const;
+export const CASE_SERIES = ['A', 'N', 'X'] as const;
+
+export function normalizeServiceGroup(val: unknown): string {
+  const s = String(val || '').trim();
+  return (SERVICE_GROUPS as readonly string[]).includes(s) ? s : 'Trademark';
+}
+
+export function normalizeCaseSeries(val: unknown): 'A' | 'N' | 'X' {
+  const s = String(val || '').trim().toUpperCase();
+  if (s === 'A' || s === 'N' || s === 'X') return s;
+  return 'N';
+}
+
+export function extractDriveFolderId(input: unknown): string {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  const urlMatch = raw.match(/\/folders\/([A-Za-z0-9_-]{10,120})/);
+  if (urlMatch) return urlMatch[1];
+  const idMatch = raw.match(/[?&]id=([A-Za-z0-9_-]{10,120})/);
+  if (idMatch) return idMatch[1];
+  return /^[A-Za-z0-9_-]{4,120}$/.test(raw) ? raw : '';
+}
+
+export function asNullableNonNegNumber(val: unknown): number | null {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0 || n > 100_000_000) return null;
+  return Math.round(n * 100) / 100;
+}
+
+export function sanitizeCustomRates(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim().slice(0, 80);
+    const num = Number(v);
+    if (key && Number.isFinite(num) && num >= 0 && num <= 100_000_000) {
+      out[key] = Math.round(num * 100) / 100;
+    }
+  }
+  return out;
+}
+
+export function normalizeNiceClass(val?: string | null): string {
+  const digits = (val || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return String(Number(digits));
+}
+
+/**
+ * Exact TM number + Nice class matching against existing cases ONLY.
+ * No fuzzy mark-name guessing is permitted.
+ */
+export function findExactTmClassMatch<T extends { tm_number?: unknown; nice_class?: unknown }>(
+  entry: { tmNumber?: string; niceClass?: string },
+  rows: T[]
+): { matchedCase: T | null; confidence: number } {
+  const entryDigits = normalizeTmDigits(entry.tmNumber);
+  if (entryDigits.length < 4) {
+    return { matchedCase: null, confidence: 0 };
+  }
+  const entryClass = normalizeNiceClass(entry.niceClass);
+  for (const c of rows) {
+    const cDigits = normalizeTmDigits(String(c.tm_number || ''));
+    if (!cDigits || cDigits !== entryDigits) continue;
+    const cClass = normalizeNiceClass(String(c.nice_class || ''));
+    if (entryClass && cClass && entryClass !== cClass) continue;
+    return { matchedCase: c, confidence: 100 };
+  }
+  return { matchedCase: null, confidence: 0 };
+}
+
+export function formatCaseSeriesRef(series: 'A' | 'N' | 'X', year: number, seq: number): string {
+  return `${series}-${year}-${String(Math.max(1, seq)).padStart(4, '0')}`;
+}
+
 const STAGE_SUBSTAGES: Record<CaseStage, readonly string[]> = {
   stage_1: ['application_filed', 'examination', 'acknowledgement'],
   stage_2: ['assigned', 'hearing', 'accepted'],
@@ -205,6 +282,8 @@ export function mapCaseRow(r: Record<string, unknown>) {
     journalPage: String(r.journal_page || ''),
     tags: Array.isArray(r.tags) ? r.tags.map(String) : [],
     driveFolderId: String(r.drive_folder_id || ''),
+    serviceGroup: normalizeServiceGroup(r.service_group),
+    caseSeries: normalizeCaseSeries(r.case_series),
     financialsVerified: r.financials_verified !== false,
     s1Fee: Number(r.s1_fee || 0),
     s1Paid: Number(r.s1_paid || 0),
@@ -254,6 +333,12 @@ export function mapClientRow(r: Record<string, unknown>) {
     country: String(r.country || ''),
     address: String(r.address || ''),
     driveFolderId: String(r.drive_folder_id || ''),
+    defaultS1Fee: r.default_s1_fee === null || r.default_s1_fee === undefined ? null : Number(r.default_s1_fee),
+    defaultS2Fee: r.default_s2_fee === null || r.default_s2_fee === undefined ? null : Number(r.default_s2_fee),
+    defaultS3Fee: r.default_s3_fee === null || r.default_s3_fee === undefined ? null : Number(r.default_s3_fee),
+    defaultS4Fee: r.default_s4_fee === null || r.default_s4_fee === undefined ? null : Number(r.default_s4_fee),
+    defaultDeliveryFee: r.default_delivery_fee === null || r.default_delivery_fee === undefined ? null : Number(r.default_delivery_fee),
+    customServiceRates: sanitizeCustomRates(r.custom_service_rates),
     notes: String(r.notes || ''),
     ownerId: String(r.owner_id),
     createdAt: iso(r.created_at),
@@ -268,6 +353,7 @@ export function mapLedgerRow(r: Record<string, unknown>) {
     caseRef: String(r.case_ref),
     ledgerType: String(r.ledger_type || 'client'),
     category: String(r.category),
+    serviceGroup: normalizeServiceGroup(r.service_group),
     entryKind: String(r.entry_kind),
     amount: Number(r.amount || 0),
     status: String(r.status),
@@ -279,6 +365,44 @@ export function mapLedgerRow(r: Record<string, unknown>) {
     recordedBy: String(r.recorded_by || ''),
     entryDate: dateStr(r.entry_date),
     ownerId: String(r.owner_id),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export function mapPaymentAllocationRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    paymentId: String(r.payment_id),
+    caseId: String(r.case_id),
+    caseRef: String(r.case_ref),
+    category: String(r.category),
+    serviceGroup: normalizeServiceGroup(r.service_group),
+    amount: Number(r.amount || 0),
+    ledgerEntryId: r.ledger_entry_id ? String(r.ledger_entry_id) : undefined,
+    createdAt: iso(r.created_at),
+  };
+}
+
+export function mapClientPaymentRow(
+  r: Record<string, unknown>,
+  allocations: Array<Record<string, unknown>> = []
+) {
+  return {
+    id: String(r.id),
+    clientId: String(r.client_id),
+    clientName: String(r.client_name || ''),
+    receiptNumber: String(r.receipt_number || ''),
+    amount: Number(r.amount || 0),
+    allocatedAmount: Number(r.allocated_amount || 0),
+    unappliedAmount: Number(r.unapplied_amount || 0),
+    paymentMethod: String(r.payment_method || ''),
+    paymentDate: dateStr(r.payment_date),
+    referenceNote: String(r.reference_note || ''),
+    status: String(r.status || 'cleared'),
+    recordedBy: String(r.recorded_by || ''),
+    ownerId: String(r.owner_id),
+    allocations: allocations.map(mapPaymentAllocationRow),
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
   };
@@ -344,6 +468,7 @@ export function mapDocumentRow(r: Record<string, unknown>) {
     storageBackend: isStoredFile ? 'storage' : 'external',
     downloadUrl: isStoredFile ? `/api/documents/${encodeURIComponent(id)}/download` : '',
     externalUrl: String(r.external_url || ''),
+    templateCode: r.template_code === 'TM-1' || r.template_code === 'TM-48' ? r.template_code : '',
     notes: String(r.notes || ''),
     uploadedBy: String(r.uploaded_by || ''),
     ownerId: String(r.owner_id),

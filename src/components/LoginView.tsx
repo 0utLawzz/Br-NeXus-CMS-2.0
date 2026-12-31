@@ -37,6 +37,9 @@ declare global {
 interface LoginViewProps {
   googleClientId: string;
   configLoading: boolean;
+  configError?: string | null;
+  apiReachable?: boolean;
+  runtimeLabel?: string;
   onGoogleCredential: (idToken: string) => Promise<void>;
   loading: boolean;
   error: string | null;
@@ -47,6 +50,9 @@ interface LoginViewProps {
 export function LoginView({
   googleClientId,
   configLoading,
+  configError = null,
+  apiReachable = true,
+  runtimeLabel = 'Published App',
   onGoogleCredential,
   loading,
   error,
@@ -190,9 +196,21 @@ export function LoginView({
             </p>
           </div>
 
+          <div className="mb-3 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--ink-muted)]">
+            <span>BRANDEX NEXUS CMS 2.0</span>
+            <span className="font-mono text-[#351354] dark:text-[#C5A568]">{runtimeLabel}</span>
+          </div>
+
           {combinedError && (
-            <div className="mb-5 p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
+            <div className="mb-5 p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300 leading-relaxed">
               {combinedError}
+            </div>
+          )}
+
+          {!configLoading && configError && (
+            <div className="mb-5 p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+              <div className="font-semibold">Backend API unreachable ({runtimeLabel})</div>
+              <p className="leading-relaxed">{configError}</p>
             </div>
           )}
 
@@ -200,6 +218,16 @@ export function LoginView({
             <div className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-lg bg-[#351354] dark:bg-[#FF6418] text-white font-semibold text-sm">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>{loading ? 'Verifying Google account...' : 'Initializing sign-in...'}</span>
+            </div>
+          ) : !apiReachable ? (
+            <div className="p-4 rounded-lg border border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/40 text-xs text-red-800 dark:text-red-200 space-y-1.5">
+              <div className="font-semibold">Sign-in paused — API endpoint unavailable</div>
+              <p className="leading-relaxed">
+                Google account selection works, but sign-in cannot be verified until this origin can reach{' '}
+                <code className="font-mono">/api/auth/config</code> and <code className="font-mono">/api/me</code>.
+                For cross-origin preview, set <code className="font-mono">VITE_API_BASE_URL</code> and include this
+                origin in server <code className="font-mono">ALLOWED_ORIGINS</code>.
+              </p>
             </div>
           ) : googleClientId ? (
             <div className="space-y-3">
@@ -214,9 +242,10 @@ export function LoginView({
             <div className="p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
               <div className="font-semibold">Google Sign-In configuration pending</div>
               <p className="leading-relaxed">
-                Set <code className="font-mono">GOOGLE_CLIENT_ID</code> in Vercel environment variables
-                with <code className="font-mono">https://br-nexus-cms.vercel.app</code> registered as an authorized
-                JavaScript origin, then redeploy.
+                Set <code className="font-mono">GOOGLE_CLIENT_ID</code> in server environment variables
+                with <code className="font-mono">https://br-nexus-cms.vercel.app</code> and{' '}
+                <code className="font-mono">https://br-nexus.ai.studio</code> registered as authorized
+                JavaScript origins.
               </p>
             </div>
           )}

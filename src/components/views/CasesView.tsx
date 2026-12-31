@@ -54,7 +54,7 @@ export function CasesView({
   onRefresh,
   notify,
 }: CasesViewProps) {
-  const [filters, setFilters] = useState<CaseFilters>(defaultFilters());
+  const [filters, setFilters] = useState<CaseFilters>({ ...defaultFilters(), stage: 'active' });
   const [showFilters, setShowFilters] = useState(false);
   const [viewName, setViewName] = useState('');
 
@@ -70,7 +70,8 @@ export function CasesView({
         const hay = `${c.caseRef} ${c.tmNumber || ''} ${c.markName} ${c.clientName || ''} ${c.city || ''} ${c.journalNumber || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (filters.stage !== 'all' && c.stage !== filters.stage) return false;
+      if (filters.stage === 'active' && c.stage === 'completed') return false;
+      else if (filters.stage !== 'all' && filters.stage !== 'active' && c.stage !== filters.stage) return false;
       if (filters.subStage !== 'all' && c.subStage !== filters.subStage) return false;
       if (filters.clientId !== 'all' && c.clientId !== filters.clientId) return false;
       if (filters.niceClass && c.niceClass !== filters.niceClass) return false;
@@ -207,13 +208,14 @@ export function CasesView({
       {/* Stage Quick Segmented Filter */}
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] w-fit">
         {[
-          { id: 'all', label: `All (${cases.length})` },
+          { id: 'active', label: `Active (${cases.filter((c) => c.stage !== 'completed').length})` },
           { id: 'stage_1', label: 'Stage 1' },
           { id: 'stage_2', label: 'Stage 2' },
           { id: 'stage_3', label: 'Stage 3' },
           { id: 'stage_4', label: 'Stage 4' },
-          { id: 'completed', label: 'Completed' },
+          { id: 'completed', label: `History / Delivered (${cases.filter((c) => c.stage === 'completed').length})` },
           { id: 'stopped', label: 'Stopped' },
+          { id: 'all', label: `All (${cases.length})` },
         ].map((st) => (
           <button
             key={st.id}

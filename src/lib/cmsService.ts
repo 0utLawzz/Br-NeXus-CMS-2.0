@@ -2,14 +2,18 @@ import {
   AuditLog,
   CaseDocument,
   CaseRecord,
+  CaseSeries,
   CaseStage,
   CaseSubStage,
+  ClientPayment,
   ClientRecord,
   JournalEntry,
+  LedgerCategory,
   LedgerEntry,
   NotificationItem,
   OppositionEvent,
   SavedView,
+  ServiceGroup,
   SystemSettings,
   UserProfile,
 } from '../types/cms';
@@ -21,6 +25,7 @@ export interface PortfolioSnapshot {
   cases: CaseRecord[];
   clients: ClientRecord[];
   ledger: LedgerEntry[];
+  clientPayments: ClientPayment[];
   oppositions: OppositionEvent[];
   journals: JournalEntry[];
   documents: CaseDocument[];
@@ -63,6 +68,7 @@ export async function loadPortfolio(profile: UserProfile): Promise<PortfolioSnap
     notificationsRes,
     settingsRes,
     usersRes,
+    paymentsRes,
   ] = await Promise.all([
     fetchAllPages((page, limit) => nexusApi.listCases({ page, limit }), 200),
     fetchAllPages((page, limit) => nexusApi.listClients({ page, limit }), 200),
@@ -75,12 +81,14 @@ export async function loadPortfolio(profile: UserProfile): Promise<PortfolioSnap
     nexusApi.listNotifications(),
     nexusApi.getSettings().catch(() => null),
     canListUsers ? nexusApi.listUsers() : Promise.resolve({ items: [profile] }),
+    fetchAllPages((page, limit) => nexusApi.listPayments({ page, limit }), 200).catch(() => [] as ClientPayment[]),
   ]);
 
   return {
     cases,
     clients,
     ledger,
+    clientPayments: paymentsRes,
     oppositions,
     journals,
     documents,
@@ -110,6 +118,9 @@ export async function updateClientRecord(
 export async function createCaseRecord(
   input: {
     caseRef: string;
+    caseSeries?: CaseSeries;
+    serviceGroup?: ServiceGroup;
+    driveFolderId?: string;
     tmNumber?: string;
     markName: string;
     markType: CaseRecord['markType'];
@@ -131,9 +142,10 @@ export async function createCaseRecord(
     deliveryFee: number;
     notes?: string;
   },
-  _profile: UserProfile
+  _profile: UserProfile,
+  idempotencyKey?: string
 ): Promise<CaseRecord> {
-  return nexusApi.createCase(input);
+  return nexusApi.createCase(input, idempotencyKey);
 }
 
 export async function transitionCaseStage(
@@ -216,6 +228,23 @@ export async function recordLedgerTransaction(
   return res.entry;
 }
 
+export async function recordMultiCaseClientPayment(input: {
+  clientId: string;
+  amount: number;
+  receiptNumber?: string;
+  paymentMethod?: string;
+  paymentDate?: string;
+  referenceNote?: string;
+  allocations: Array<{ caseId: string; category: LedgerCategory; amount: number }>;
+}): Promise<ClientPayment> {
+  const idemKey =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : undefined;
+  const res = await nexusApi.allocatePayment(input, idemKey);
+  return res.payment;
+}
+
 export async function updateCertificateDetails(
   caseItem: CaseRecord,
   details: {
@@ -265,38 +294,23 @@ export function findBestJournalMatch(
   entry: { tmNumber?: string; markName: string; niceClass?: string; applicantName?: string },
   cases: CaseRecord[]
 ): { caseItem: CaseRecord | null; confidence: number } {
-  let best: CaseRecord | null = null;
-  let score = 0;
-
   const normTmDigits = normalizeTmDigits(entry.tmNumber);
-  const normTmAlnum = (entry.tmNumber || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  const normMark = entry.markName.trim().toLowerCase();
-  const normClass = (entry.niceClass || '').trim();
-  const normApplicant = (entry.applicantName || '').trim().toLowerCase();
-
-  for (const c of cases) {
-    let cur = 0;
-    const cTmDigits = normalizeTmDigits(c.tmNumber);
-    const cTmAlnum = (c.tmNumber || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-    if (
-      (normTmDigits.length >= 4 && cTmDigits && normTmDigits === cTmDigits) ||
-      (normTmAlnum && cTmAlnum && normTmAlnum === cTmAlnum)
-    ) {
-      cur = 100;
-    } else {
-      if (normMark && c.markName.trim().toLowerCase() === normMark) cur += 65;
-      else if (normMark && c.markName.trim().toLowerCase().includes(normMark)) cur += 35;
-      if (normClass && c.niceClass === normClass) cur += 15;
-      if (normApplicant && (c.clientName || '').toLowerCase().includes(normApplicant)) cur += 20;
-    }
-    if (cur > score) {
-      score = cur;
-      best = c;
-    }
+  if (normTmDigits.length < 4) {
+    return { caseItem: null, confidence: 0 };
   }
-  return score >= 50
-    ? { caseItem: best, confidence: Math.min(100, score) }
-    : { caseItem: null, confidence: 0 };
+  const normalizeClass = (val?: string) => {
+    const d = (val || '').replace(/\D/g, '');
+    return d ? String(Number(d)) : '';
+  };
+  const entryClass = normalizeClass(entry.niceClass);
+  for (const c of cases) {
+    const cTmDigits = normalizeTmDigits(c.tmNumber);
+    if (!cTmDigits || cTmDigits !== normTmDigits) continue;
+    const cClass = normalizeClass(c.niceClass);
+    if (entryClass && cClass && entryClass !== cClass) continue;
+    return { caseItem: c, confidence: 100 };
+  }
+  return { caseItem: null, confidence: 0 };
 }
 
 export async function createJournalEntry(

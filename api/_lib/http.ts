@@ -24,6 +24,7 @@ export class HttpError extends Error {
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://br-nexus-cms.vercel.app',
+  'https://br-nexus.ai.studio',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
 ];

@@ -60,10 +60,14 @@ try {
   assert.equal(response.status, 204);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://br-nexus-cms.vercel.app');
   console.log('PASS production CORS allowlist');
+  response = await fetch(base + '/api/me', { method: 'OPTIONS', headers: { Origin: 'https://br-nexus.ai.studio' } });
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://br-nexus.ai.studio');
+  console.log('PASS preview CORS allowlist (https://br-nexus.ai.studio)');
   response = await fetch(base + '/api/cases', { method: 'OPTIONS', headers: { Origin: 'https://untrusted.example' } });
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
   console.log('PASS untrusted origin not allowed');
-  console.log('6/6 actual Node ESM runtime smoke checks passed.');
+  console.log('7/7 actual Node ESM runtime smoke checks passed.');
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   for (const [key, value] of previousEnv) {

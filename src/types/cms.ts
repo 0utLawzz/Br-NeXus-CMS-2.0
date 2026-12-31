@@ -21,6 +21,8 @@ export type CaseSubStage =
 
 export type MarkType = 'Word' | 'Device' | 'Combined' | 'Copyright' | 'Unknown';
 export type CasePriority = 'Normal' | 'High' | 'Urgent';
+export type CaseSeries = 'A' | 'N' | 'X';
+export type ServiceGroup = 'Trademark' | 'Copyright' | 'NTN/Tax' | 'Company/SECP' | 'Other';
 
 export type LedgerType = 'client';
 export type LedgerCategory =
@@ -69,6 +71,12 @@ export interface ClientRecord {
   country?: string;
   address?: string;
   driveFolderId?: string;
+  defaultS1Fee?: number | null;
+  defaultS2Fee?: number | null;
+  defaultS3Fee?: number | null;
+  defaultS4Fee?: number | null;
+  defaultDeliveryFee?: number | null;
+  customServiceRates?: Record<string, number>;
   notes?: string;
   ownerId: string;
   createdAt: string;
@@ -100,6 +108,8 @@ export interface CaseRecord {
   journalPage?: string;
   tags?: string[];
   driveFolderId?: string;
+  serviceGroup?: ServiceGroup;
+  caseSeries?: CaseSeries;
   financialsVerified?: boolean;
   s1Fee?: number;
   s1Paid?: number;
@@ -142,6 +152,7 @@ export interface LedgerEntry {
   caseRef: string;
   ledgerType: LedgerType;
   category: LedgerCategory;
+  serviceGroup?: ServiceGroup;
   entryKind: LedgerEntryKind;
   amount: number;
   status: LedgerStatus;
@@ -153,6 +164,37 @@ export interface LedgerEntry {
   recordedBy?: string;
   entryDate?: string;
   ownerId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentAllocation {
+  id: string;
+  paymentId: string;
+  caseId: string;
+  caseRef: string;
+  category: LedgerCategory;
+  serviceGroup: ServiceGroup;
+  amount: number;
+  ledgerEntryId?: string;
+  createdAt: string;
+}
+
+export interface ClientPayment {
+  id: string;
+  clientId: string;
+  clientName?: string;
+  receiptNumber?: string;
+  amount: number;
+  allocatedAmount: number;
+  unappliedAmount: number;
+  paymentMethod?: string;
+  paymentDate?: string;
+  referenceNote?: string;
+  status: 'cleared' | 'void';
+  recordedBy?: string;
+  ownerId: string;
+  allocations: PaymentAllocation[];
   createdAt: string;
   updatedAt: string;
 }
@@ -209,6 +251,7 @@ export interface CaseDocument {
   storageBackend?: 'storage' | 'external';
   downloadUrl?: string;
   externalUrl?: string;
+  templateCode?: '' | 'TM-1' | 'TM-48';
   contentDataUrl?: string;
   notes?: string;
   uploadedBy?: string;

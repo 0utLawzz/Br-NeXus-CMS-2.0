@@ -61,13 +61,18 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    title: 'Finance & Legal Ops',
+    title: 'Financial Ops',
     items: [
       { key: 'ledger', label: 'Ledger & Payments', icon: Wallet },
-      { key: 'journals', label: 'Journal Monitor', icon: BookOpenCheck },
+    ],
+  },
+  {
+    title: 'Legal Ops',
+    items: [
+      { key: 'journals', label: 'Monitoring', icon: BookOpenCheck },
       { key: 'oppositions', label: 'Oppositions', icon: Scale },
       { key: 'documents', label: 'Document Vault', icon: FolderLock },
-      { key: 'certificates', label: 'Certificates', icon: Award },
+      { key: 'certificates', label: 'Delivery', icon: Award },
     ],
   },
   {
@@ -85,11 +90,11 @@ const MODULE_TITLES: Record<ModuleKey, string> = {
   dashboard: 'Command Center',
   cases: 'Case Management Register',
   clients: 'Client Accounts',
-  ledger: 'Financial Ledger & Gates',
-  journals: 'Journal Monitoring',
+  ledger: 'Financial Ops · Ledger & Allocations',
+  journals: 'Monitoring (Exact TM / Class Match)',
   oppositions: 'Opposition Proceedings',
   documents: 'Document Vault',
-  certificates: 'Certificates & Dispatch',
+  certificates: 'Delivery & Dispatch',
   notifications: 'Reminders & Alerts',
   reports: 'Reports & Analytics',
   audit: 'Immutable Audit Logs',
@@ -100,6 +105,7 @@ const EMPTY_PORTFOLIO: PortfolioSnapshot = {
   cases: [],
   clients: [],
   ledger: [],
+  clientPayments: [],
   oppositions: [],
   journals: [],
   documents: [],
@@ -126,6 +132,8 @@ function AppShell() {
     ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '').trim()
   );
   const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [apiReachable, setApiReachable] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot>(EMPTY_PORTFOLIO);
   const [dataLoading, setDataLoading] = useState(false);
@@ -195,11 +203,22 @@ function AppShell() {
     const init = async () => {
       try {
         const cfg = await nexusApi.authConfig();
-        if (active && cfg.googleClientId) {
-          setGoogleClientId(cfg.googleClientId);
+        if (active) {
+          setApiReachable(true);
+          setConfigError(null);
+          if (cfg.googleClientId) {
+            setGoogleClientId(cfg.googleClientId);
+          }
         }
-      } catch {
-        // Fallback to VITE_GOOGLE_CLIENT_ID if already bundled
+      } catch (err) {
+        if (active) {
+          setApiReachable(false);
+          setConfigError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to reach /api/auth/config from this origin.'
+          );
+        }
       } finally {
         if (active) {
           setConfigLoading(false);
@@ -269,10 +288,22 @@ function AppShell() {
   }
 
   if (!profile) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const runtimeLabel =
+      host === 'br-nexus-cms.vercel.app'
+        ? 'Production (Vercel)'
+        : host === 'br-nexus.ai.studio'
+        ? 'Published Preview (AI Studio)'
+        : host.includes('ais-dev-') || host.includes('ais-pre-') || host === 'localhost' || host === '127.0.0.1'
+        ? 'Isolated Editor Preview'
+        : host || 'Web Client';
     return (
       <LoginView
         googleClientId={googleClientId}
         configLoading={configLoading}
+        configError={configError}
+        apiReachable={apiReachable}
+        runtimeLabel={runtimeLabel}
         onGoogleCredential={handleGoogleCredential}
         loading={authBusy}
         error={authError}
@@ -284,7 +315,9 @@ function AppShell() {
 
   const selectedCase = portfolio.cases.find((c) => c.id === selectedCaseId) || null;
   const printCase = portfolio.cases.find((c) => c.id === printCaseId) || null;
-  const nextRefSuggestion = `BX-${new Date().getFullYear()}-${String(portfolio.cases.length + 101).padStart(4, '0')}`;
+  const year = new Date().getFullYear();
+  const nSeriesCount = portfolio.cases.filter((c) => c.caseRef.startsWith(`N-${year}-`)).length;
+  const nextRefSuggestion = `N-${year}-${String(nSeriesCount + 1).padStart(4, '0')}`;
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-[#20132E] text-white">
@@ -506,6 +539,7 @@ function AppShell() {
               clients={portfolio.clients}
               cases={portfolio.cases}
               ledger={portfolio.ledger}
+              clientPayments={portfolio.clientPayments}
               settings={portfolio.settings}
               profile={profile}
               onOpenCase={setSelectedCaseId}
@@ -516,8 +550,10 @@ function AppShell() {
 
           {activeModule === 'ledger' && (
             <FinanceView
+              clients={portfolio.clients}
               cases={portfolio.cases}
               ledger={portfolio.ledger}
+              clientPayments={portfolio.clientPayments}
               settings={portfolio.settings}
               profile={profile}
               onRefresh={() => refreshData(profile)}

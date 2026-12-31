@@ -2,7 +2,9 @@ import type {
   AuditLog,
   CaseDocument,
   CaseRecord,
+  CaseSeries,
   CaseStage,
+  ClientPayment,
   ClientRecord,
   JournalEntry,
   LedgerCategory,
@@ -12,6 +14,7 @@ import type {
   NotificationItem,
   OppositionEvent,
   SavedView,
+  ServiceGroup,
   SystemSettings,
   UserProfile,
   UserRole,
@@ -98,11 +101,42 @@ async function apiFetch<T>(path: string, init: RequestInit = {}, skipAuthCallbac
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${apiBase()}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  const targetUrl = `${apiBase()}${path}`;
+  try {
+    res = await fetch(targetUrl, {
+      ...init,
+      headers,
+      credentials: 'same-origin',
+    });
+  } catch (err) {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const isNetwork = err instanceof TypeError;
+    if (isNetwork) {
+      throw new Error(
+        `Network/CORS error reaching ${targetUrl} from ${origin || 'this browser'}. ` +
+          `Verify that the backend API is running, VITE_API_BASE_URL is configured for cross-origin preview, ` +
+          `and this origin is listed in server ALLOWED_ORIGINS.`
+      );
+    }
+    throw err;
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    const preview = await res.text().catch(() => '');
+    const isHtml = contentType.includes('text/html') || /^\s*<!doctype html/i.test(preview);
+    if (isHtml) {
+      throw new Error(
+        `API route ${path} returned HTML instead of JSON. This runtime does not have /api/* mounted ` +
+          `(set VITE_API_BASE_URL to your isolated preview API origin).`
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Request to ${path} failed (${res.status}).`);
+    }
+    return {} as T;
+  }
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -184,8 +218,16 @@ export const nexusApi = {
       auditLogs: AuditLog[];
       plan: CasePlanData | null;
     }>(`/api/cases/${encodeURIComponent(id)}`),
-  createCase: (payload: Record<string, unknown>) =>
-    apiFetch<CaseRecord>('/api/cases', { method: 'POST', body: JSON.stringify(payload) }),
+  nextCaseRef: (series: CaseSeries) =>
+    apiFetch<{ series: CaseSeries; year: number; caseRef: string }>(
+      `/api/cases/next-ref${qs({ series })}`
+    ),
+  createCase: (payload: Record<string, unknown>, idempotencyKey?: string) =>
+    apiFetch<CaseRecord>('/api/cases', {
+      method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      body: JSON.stringify(payload),
+    }),
   updateSubStage: (caseId: string, subStage: string) =>
     apiFetch<CaseRecord>(`/api/cases/${encodeURIComponent(caseId)}/substage`, {
       method: 'PATCH',
@@ -228,6 +270,7 @@ export const nexusApi = {
     payload: {
       caseId: string;
       category: LedgerCategory;
+      serviceGroup?: ServiceGroup;
       entryKind: LedgerEntryKind;
       amount: number;
       status?: LedgerStatus;
@@ -250,6 +293,26 @@ export const nexusApi = {
       `/api/ledger/${encodeURIComponent(entryId)}/void`,
       { method: 'PATCH' }
     ),
+
+  listPayments: (opts: { page?: number; limit?: number; clientId?: string } = {}) =>
+    apiFetch<PaginatedResult<ClientPayment>>(`/api/payments${qs(opts)}`),
+  allocatePayment: (
+    payload: {
+      clientId: string;
+      amount: number;
+      receiptNumber?: string;
+      paymentMethod?: string;
+      paymentDate?: string;
+      referenceNote?: string;
+      allocations: Array<{ caseId: string; category: LedgerCategory; amount: number }>;
+    },
+    idempotencyKey?: string
+  ) =>
+    apiFetch<{ payment: ClientPayment; replayed: boolean }>('/api/payments/allocate', {
+      method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      body: JSON.stringify(payload),
+    }),
 
   listDocuments: (opts: { page?: number; limit?: number; caseId?: string } = {}) =>
     apiFetch<PaginatedResult<CaseDocument>>(`/api/documents${qs(opts)}`),
@@ -282,6 +345,7 @@ export const nexusApi = {
     category: string;
     fileName: string;
     externalUrl: string;
+    templateCode?: '' | 'TM-1' | 'TM-48';
     mimeType?: string;
     fileSize?: number;
     notes?: string;
@@ -301,7 +365,7 @@ export const nexusApi = {
     }
     const res = await fetch(
       `${apiBase()}/api/documents/${encodeURIComponent(docId)}/download${inline ? '?inline=1' : ''}`,
-      { headers, credentials: 'include' }
+      { headers, credentials: 'same-origin' }
     );
     if (!res.ok) throw new Error(`Document download failed (${res.status})`);
     return res.blob();

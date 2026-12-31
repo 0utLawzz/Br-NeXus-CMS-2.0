@@ -36,11 +36,17 @@ CREATE TABLE IF NOT EXISTS clients (
   city          TEXT NOT NULL DEFAULT '',
   country       TEXT NOT NULL DEFAULT '',
   address       TEXT NOT NULL DEFAULT '',
-  drive_folder_id TEXT NOT NULL DEFAULT '',
-  notes         TEXT NOT NULL DEFAULT '',
-  owner_id      TEXT NOT NULL REFERENCES users(uid) ON UPDATE CASCADE,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  drive_folder_id       TEXT NOT NULL DEFAULT '',
+  default_s1_fee        NUMERIC(14, 2) CHECK (default_s1_fee IS NULL OR default_s1_fee >= 0),
+  default_s2_fee        NUMERIC(14, 2) CHECK (default_s2_fee IS NULL OR default_s2_fee >= 0),
+  default_s3_fee        NUMERIC(14, 2) CHECK (default_s3_fee IS NULL OR default_s3_fee >= 0),
+  default_s4_fee        NUMERIC(14, 2) CHECK (default_s4_fee IS NULL OR default_s4_fee >= 0),
+  default_delivery_fee  NUMERIC(14, 2) CHECK (default_delivery_fee IS NULL OR default_delivery_fee >= 0),
+  custom_service_rates  JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notes                 TEXT NOT NULL DEFAULT '',
+  owner_id              TEXT NOT NULL REFERENCES users(uid) ON UPDATE CASCADE,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT chk_client_code_format CHECK (client_code ~ '^[A-Za-z0-9_-]{2,40}$')
 );
 
@@ -74,6 +80,9 @@ CREATE TABLE IF NOT EXISTS cases (
   tags                  TEXT[] NOT NULL DEFAULT '{}',
 
   drive_folder_id       TEXT NOT NULL DEFAULT '',
+  service_group         TEXT NOT NULL DEFAULT 'Trademark' CHECK (service_group IN ('Trademark', 'Copyright', 'NTN/Tax', 'Company/SECP', 'Other')),
+  case_series           TEXT NOT NULL DEFAULT 'N' CHECK (case_series IN ('A', 'N', 'X')),
+  idempotency_key       TEXT,
   source_master_row     INTEGER,
   source_record_id      TEXT NOT NULL DEFAULT '',
   financials_verified   BOOLEAN NOT NULL DEFAULT TRUE,
@@ -138,6 +147,9 @@ CREATE INDEX IF NOT EXISTS idx_cases_statutory_deadline ON cases (statutory_dead
 CREATE INDEX IF NOT EXISTS idx_cases_internal_deadline ON cases (internal_deadline) WHERE stage NOT IN ('completed', 'stopped') AND internal_deadline IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_cases_tags_gin ON cases USING GIN (tags);
 CREATE INDEX IF NOT EXISTS idx_cases_mark_search ON cases (LOWER(mark_name));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cases_idempotency_key ON cases (idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cases_service_group ON cases (service_group, stage);
+CREATE INDEX IF NOT EXISTS idx_cases_series_ref ON cases (case_series, case_ref);
 
 -- ---------------------------------------------------------------------------
 -- 4. Case Operational Plans (Checklist & Action Dates)
@@ -168,6 +180,7 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   case_ref        TEXT NOT NULL,
   ledger_type     TEXT NOT NULL DEFAULT 'client' CHECK (ledger_type IN ('client')),
   category        TEXT NOT NULL CHECK (category IN ('S1', 'S2', 'S3', 'S4', 'DELIVERY', 'OTHER')),
+  service_group   TEXT NOT NULL DEFAULT 'Trademark' CHECK (service_group IN ('Trademark', 'Copyright', 'NTN/Tax', 'Company/SECP', 'Other')),
   entry_kind      TEXT NOT NULL CHECK (entry_kind IN ('request', 'receipt', 'disbursement', 'adjustment')),
   amount          NUMERIC(14, 2) NOT NULL CHECK (amount >= 0),
   status          TEXT NOT NULL CHECK (status IN ('pending', 'partial', 'cleared', 'void')),
@@ -192,6 +205,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_case_receipt
 CREATE INDEX IF NOT EXISTS idx_ledger_case_id ON ledger_entries (case_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ledger_created_at ON ledger_entries (created_at DESC, id);
 CREATE INDEX IF NOT EXISTS idx_ledger_cat_status ON ledger_entries (category, entry_kind, status);
+CREATE INDEX IF NOT EXISTS idx_ledger_service_group ON ledger_entries (service_group, created_at DESC);
+
+-- 5b. Multi-case Client Payments & Explicit Allocations
+CREATE TABLE IF NOT EXISTS client_payments (
+  id                TEXT PRIMARY KEY,
+  client_id         TEXT NOT NULL REFERENCES clients(id) ON UPDATE CASCADE,
+  client_name       TEXT NOT NULL DEFAULT '',
+  receipt_number    TEXT NOT NULL DEFAULT '',
+  amount            NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  allocated_amount  NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (allocated_amount >= 0),
+  unapplied_amount  NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (unapplied_amount >= 0),
+  payment_method    TEXT NOT NULL DEFAULT '',
+  payment_date      DATE NOT NULL DEFAULT CURRENT_DATE,
+  reference_note    TEXT NOT NULL DEFAULT '',
+  status            TEXT NOT NULL DEFAULT 'cleared' CHECK (status IN ('cleared', 'void')),
+  idempotency_key   TEXT UNIQUE,
+  recorded_by       TEXT NOT NULL DEFAULT '',
+  owner_id          TEXT NOT NULL REFERENCES users(uid) ON UPDATE CASCADE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_client_payment_sum CHECK (allocated_amount + unapplied_amount = amount)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_client_payments_receipt
+  ON client_payments (client_id, LOWER(receipt_number))
+  WHERE receipt_number <> '' AND status <> 'void';
+
+CREATE INDEX IF NOT EXISTS idx_client_payments_client ON client_payments (client_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+  id              TEXT PRIMARY KEY,
+  payment_id      TEXT NOT NULL REFERENCES client_payments(id) ON DELETE CASCADE,
+  case_id         TEXT NOT NULL REFERENCES cases(id) ON UPDATE CASCADE,
+  case_ref        TEXT NOT NULL,
+  category        TEXT NOT NULL CHECK (category IN ('S1', 'S2', 'S3', 'S4', 'DELIVERY', 'OTHER')),
+  service_group   TEXT NOT NULL DEFAULT 'Trademark' CHECK (service_group IN ('Trademark', 'Copyright', 'NTN/Tax', 'Company/SECP', 'Other')),
+  amount          NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  ledger_entry_id TEXT REFERENCES ledger_entries(id) ON DELETE SET NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_alloc_payment ON payment_allocations (payment_id);
+CREATE INDEX IF NOT EXISTS idx_payment_alloc_case ON payment_allocations (case_id);
 
 -- ---------------------------------------------------------------------------
 -- 6. Oppositions
@@ -272,6 +328,7 @@ CREATE TABLE IF NOT EXISTS documents (
   object_key      TEXT NOT NULL DEFAULT '', -- Private R2 object key (e.g. cases/<caseId>/<uuid>.<ext>)
   sha256_hex      TEXT NOT NULL DEFAULT '',
   external_url    TEXT NOT NULL DEFAULT '',
+  template_code   TEXT NOT NULL DEFAULT '' CHECK (template_code IN ('', 'TM-1', 'TM-48')),
   notes           TEXT NOT NULL DEFAULT '',
   uploaded_by     TEXT NOT NULL DEFAULT '',
   owner_id        TEXT NOT NULL REFERENCES users(uid) ON UPDATE CASCADE,

@@ -222,10 +222,10 @@ export function LegalOpsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-sm font-bold tracking-wide text-[#351354] dark:text-[#C5A568]">
-              TM FORM IPO (REGISTRY MATCHES)
+              MONITORING — EXACT TM NUMBER &amp; CLASS MATCH
             </h2>
             <p className="text-[11px] text-[var(--ink-muted)]">
-              Digits-only TM/CPR normalization is used strictly for matching while preserving original legal identifiers.
+              Matches only existing Nexus cases against the independent read-only journal / IPO source using exact TM number and class. No fuzzy name guessing.
             </p>
           </div>
           {canEdit && (
@@ -294,7 +294,7 @@ export function LegalOpsView({
 
         {canEdit && (
           <form onSubmit={handleAddJournal} className="p-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] space-y-3 text-xs">
-            <h3 className="font-display text-sm font-bold">Add Trade Marks Journal Entry (Auto-Matching)</h3>
+            <h3 className="font-display text-sm font-bold">Add Monitoring Entry (Exact TM / Class Match)</h3>
             <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
               <input required value={jNo} onChange={(e) => setJNo(e.target.value)} placeholder="Journal No. *" className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] font-mono" />
               <input value={jTm} onChange={(e) => setJTm(e.target.value)} placeholder="TM Number" className="px-3 py-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] font-mono" />
@@ -838,9 +838,9 @@ export function LegalOpsView({
 
       <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] overflow-hidden overflow-x-auto">
         <div className="px-5 py-4 border-b border-[var(--line)]">
-          <h3 className="font-display text-sm font-bold">Certificates &amp; Courier Dispatch</h3>
+          <h3 className="font-display text-sm font-bold">Delivery &amp; Courier Dispatch</h3>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Completion requires S4 + delivery charges cleared and physical delivery confirmed
+            Completion requires S4 + delivery charges cleared and real courier/tracking delivery evidence. Completed cases leave the active register and remain in history here.
           </p>
         </div>
         <table className="w-full text-xs">
